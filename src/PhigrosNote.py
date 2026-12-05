@@ -988,6 +988,47 @@ def draw_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
     screen.blit(label, label.get_rect(center=rect.center))
 
 
+def marquee_offset(total_w: int, view_w: int, now: float,
+                   speed: float = 46.0, pause: float = 1.3) -> float:
+    """跑马灯位移：滚到末尾停一会，再滚回开头，两端都有停顿。
+
+    total_w <= view_w 时返回 0（不滚动）。
+    """
+    span = total_w - view_w
+    if span <= 0:
+        return 0.0
+    travel = span / speed
+    cycle = 2.0 * (travel + pause)
+    t = now % cycle
+    if t < travel:                       # 向右滚动
+        return t * speed
+    if t < travel + pause:               # 到末尾，停一会
+        return float(span)
+    if t < 2 * travel + pause:           # 滚回开头
+        return span - (t - travel - pause) * speed
+    return 0.0                            # 回到开头，停一会
+
+
+def draw_marquee_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
+                        font: pygame.font.Font, hover: bool = False,
+                        now: float | None = None):
+    """按钮文字超宽时横向滚动（裁剪在按钮内），未超宽则居中。"""
+    fill = (62, 62, 62) if hover else (34, 34, 34)
+    pygame.draw.rect(screen, fill, rect, border_radius=6)
+    pygame.draw.rect(screen, (90, 90, 90), rect, 1, border_radius=6)
+    label = font.render(text, True, (245, 245, 245))
+    inner = rect.inflate(-14, 0)
+    if label.get_width() <= inner.width:
+        screen.blit(label, label.get_rect(center=rect.center))
+        return
+    now = time.monotonic() if now is None else now
+    offset = marquee_offset(label.get_width(), inner.width, now)
+    prev_clip = screen.get_clip()
+    screen.set_clip(inner)
+    screen.blit(label, (inner.left - offset, rect.centery - label.get_height() // 2))
+    screen.set_clip(prev_clip)
+
+
 def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
                fonts: dict, state: dict, mouse: tuple[int, int], panel_visible: bool,
                effects: list | None = None, fx_frames: dict | None = None):
@@ -1056,8 +1097,8 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
                 selected=not state.get("delete_on_click", False),
                 hover=PANEL_BTNS["del_off"].collidepoint(mouse))
     pack_name = state.get("pack_name", "默认")
-    draw_button(screen, PANEL_BTNS["pack"], f"导入资源包 [{pack_name}]", fonts["small"],
-                hover=PANEL_BTNS["pack"].collidepoint(mouse))
+    draw_marquee_button(screen, PANEL_BTNS["pack"], f"导入资源包 [{pack_name}]",
+                        fonts["small"], hover=PANEL_BTNS["pack"].collidepoint(mouse))
     draw_button(screen, PANEL_BTNS["default"], "默认", fonts["small"],
                 hover=PANEL_BTNS["default"].collidepoint(mouse))
     status = fonts["small"].render(state["status"], True, (150, 220, 180))
