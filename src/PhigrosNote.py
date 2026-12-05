@@ -295,7 +295,7 @@ def _choose_zip_native(title: str) -> str:
     ofn = OPENFILENAMEW()
     ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
     ofn.hwndOwner = _dialog_owner()
-    ofn.lpstrFilter = "资源包 ZIP\0*.zip\0所有文件\0*.*\0\0"
+    ofn.lpstrFilter = "资源包 ZIP (*.zip)\0*.zip\0\0"
     ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
     ofn.nMaxFile = len(buf)
     ofn.lpstrTitle = title
@@ -1112,9 +1112,14 @@ def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
                        sounds: dict | None = None, resources: dict | None = None) -> bool:
     """返回是否命中面板按钮，并按规定触发音效。"""
     if PANEL_BTNS["pack"].collidepoint(mouse):
-        # 打开游戏内选择窗口：同一列表里显示文件夹与 .zip，可直接选
-        state["picker"] = open_pack_picker()
-        state["status"] = "选择资源包：文件夹或 ZIP 压缩包"
+        # 使用 Windows 原生文件对话框，仅显示 .zip 压缩包
+        path = _choose_zip_native("选择资源包（仅 .zip）")
+        if path:
+            state["status"] = import_resource_pack(path)
+            state["pack_name"] = active_pack_name()
+            reload_resources(resources)
+        else:
+            state["status"] = "已取消导入"
         play_sound(sounds, "click")
         return True
     if PANEL_BTNS["default"].collidepoint(mouse):

@@ -27,3 +27,6 @@ panel_*.png
 probe_*.png
 scale_capture*.png
 fx_probe/
+
+# 防止误把整个桌面当资源包导入
+Assets/Packs/Desktop/
