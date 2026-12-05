@@ -316,6 +316,208 @@ def choose_resource_pack_path() -> str:
         return ""
 
 
+# ---------- 资源包选择窗口（同时列出文件夹与 ZIP） ----------
+PICKER_W, PICKER_H = 780, 540
+PICKER_ROW_H = 32
+PICKER_LIST_TOP = 86          # 相对面板顶部
+PICKER_LIST_BOTTOM = 66       # 距面板底部
+
+
+def _picker_entries(path: str):
+    """列出目录下的子文件夹与 zip 压缩包。"""
+    items = []
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                if e.name.startswith("."):
+                    continue
+                try:
+                    if e.is_dir():
+                        items.append((e.name, True, e.path))
+                    elif e.name.lower().endswith(".zip"):
+                        items.append((e.name, False, e.path))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    items.sort(key=lambda x: (not x[1], x[0].lower()))
+    return items
+
+
+def open_pack_picker(start: str | None = None) -> dict:
+    """打开资源包选择器，默认定位到桌面。"""
+    if not start:
+        desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+        start = desktop if os.path.isdir(desktop) else os.path.expanduser("~")
+    start = os.path.abspath(start)
+    return {"path": start, "entries": _picker_entries(start),
+            "sel": -1, "scroll": 0, "last_click": (None, 0.0), "error": ""}
+
+
+def picker_rect() -> pygame.Rect:
+    return pygame.Rect((WINDOW_W - PICKER_W) // 2, (WINDOW_H - PICKER_H) // 2,
+                       PICKER_W, PICKER_H)
+
+
+def picker_buttons() -> dict:
+    r = picker_rect()
+    by = r.bottom - 50
+    return {
+        "up":     pygame.Rect(r.left + 16, by, 88, 32),
+        "folder": pygame.Rect(r.left + 112, by, 168, 32),
+        "zip":    pygame.Rect(r.left + 288, by, 168, 32),
+        "cancel": pygame.Rect(r.right - 104, by, 88, 32),
+    }
+
+
+def picker_visible_rows() -> int:
+    return max(1, (PICKER_H - PICKER_LIST_TOP - PICKER_LIST_BOTTOM) // PICKER_ROW_H)
+
+
+def draw_pack_picker(screen: pygame.Surface, fonts: dict, picker: dict, mouse):
+    """绘制资源包选择窗口：路径栏 + 文件夹/ZIP 列表 + 操作按钮。"""
+    shade = pygame.Surface((WINDOW_W, WINDOW_H), pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 150))
+    screen.blit(shade, (0, 0))
+
+    r = picker_rect()
+    pygame.draw.rect(screen, (22, 22, 24), r, border_radius=10)
+    pygame.draw.rect(screen, (80, 80, 84), r, 1, border_radius=10)
+
+    title = fonts["title"].render("选择资源包", True, (255, 255, 255))
+    screen.blit(title, (r.left + 16, r.top + 12))
+
+    # 路径（过长从左侧截断，保留末尾目录名）
+    path_font = fonts["small"]
+    text = picker["path"]
+    while text and path_font.size(text)[0] > PICKER_W - 150:
+        text = "…" + text[4:]
+    screen.blit(path_font.render(text, True, (150, 200, 255)),
+                (r.left + 16, r.top + 44))
+
+    btns = picker_buttons()
+    draw_button(screen, btns["up"], "↑ 上级", fonts["small"],
+                hover=btns["up"].collidepoint(mouse))
+
+    list_rect = pygame.Rect(r.left + 12, r.top + PICKER_LIST_TOP,
+                            PICKER_W - 24,
+                            PICKER_H - PICKER_LIST_TOP - PICKER_LIST_BOTTOM)
+    pygame.draw.rect(screen, (14, 14, 16), list_rect, border_radius=6)
+    pygame.draw.rect(screen, (60, 60, 64), list_rect, 1, border_radius=6)
+
+    entries = picker["entries"]
+    rows = picker_visible_rows()
+    scroll = picker["scroll"]
+    if not entries:
+        empty = fonts["small"].render("（此目录没有子文件夹或 .zip 压缩包）", True, (120, 120, 120))
+        screen.blit(empty, (list_rect.left + 14, list_rect.top + 14))
+    for i in range(scroll, min(len(entries), scroll + rows)):
+        name, is_dir, _ = entries[i]
+        row = pygame.Rect(list_rect.left + 2, list_rect.top + 2 + (i - scroll) * PICKER_ROW_H,
+                          list_rect.width - 4, PICKER_ROW_H - 2)
+        if i == picker["sel"]:
+            pygame.draw.rect(screen, (48, 92, 140), row, border_radius=4)
+        elif row.collidepoint(mouse):
+            pygame.draw.rect(screen, (34, 34, 38), row, border_radius=4)
+        tag = "[文件夹]" if is_dir else "[压缩包]"
+        tag_color = (255, 210, 120) if is_dir else (150, 220, 180)
+        screen.blit(fonts["small"].render(tag, True, tag_color),
+                    (row.left + 10, row.centery - 8))
+        label = name
+        max_w = row.width - 100
+        while label and fonts["label"].size(label)[0] > max_w:
+            label = label[:-2] + "…" if len(label) > 4 else label[:-1]
+        screen.blit(fonts["label"].render(label, True, (235, 235, 235)),
+                    (row.left + 88, row.centery - 10))
+
+    has_zip_sel = 0 <= picker["sel"] < len(entries) and not entries[picker["sel"]][1]
+    draw_button(screen, btns["folder"], "导入当前文件夹", fonts["small"],
+                hover=btns["folder"].collidepoint(mouse))
+    draw_button(screen, btns["zip"], "导入选中压缩包", fonts["small"],
+                selected=has_zip_sel, hover=btns["zip"].collidepoint(mouse))
+    draw_button(screen, btns["cancel"], "取消", fonts["small"],
+                hover=btns["cancel"].collidepoint(mouse))
+
+    hint = picker.get("error") or "单击文件夹进入 · 单击 ZIP 选中，双击直接导入"
+    screen.blit(fonts["small"].render(hint, True, (140, 140, 145)),
+                (r.left + 16, r.bottom - 78))
+
+
+def handle_pack_picker_event(state: dict, event, mouse, sounds, resources) -> bool:
+    """处理选择窗口的鼠标/滚轮/键盘；返回是否消费该事件。"""
+    picker = state.get("picker")
+    if not picker:
+        return False
+    if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+        state["picker"] = None
+        play_sound(sounds, "back")
+        return True
+    if event.type == pygame.MOUSEWHEEL:
+        total = len(picker["entries"])
+        picker["scroll"] = max(0, min(max(0, total - picker_visible_rows()),
+                                     picker["scroll"] - event.y))
+        return True
+    if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+        return False
+
+    r = picker_rect()
+    if not r.collidepoint(mouse):
+        return True  # 点击窗口外，吞掉事件避免误触底层
+    btns = picker_buttons()
+
+    def do_import(path: str):
+        state["status"] = import_resource_pack(path)
+        state["pack_name"] = active_pack_name()
+        reload_resources(resources)
+        state["picker"] = None
+        play_sound(sounds, "click")
+
+    if btns["cancel"].collidepoint(mouse):
+        state["picker"] = None
+        play_sound(sounds, "back")
+        return True
+    if btns["up"].collidepoint(mouse):
+        parent = os.path.dirname(picker["path"])
+        if parent and parent != picker["path"]:
+            picker.update(open_pack_picker(parent))
+        play_sound(sounds, "click")
+        return True
+    if btns["folder"].collidepoint(mouse):
+        do_import(picker["path"])
+        return True
+    if btns["zip"].collidepoint(mouse):
+        sel = picker["sel"]
+        if 0 <= sel < len(picker["entries"]) and not picker["entries"][sel][1]:
+            do_import(picker["entries"][sel][2])
+        else:
+            picker["error"] = "请先在列表里选中一个 .zip 压缩包"
+        play_sound(sounds, "click")
+        return True
+
+    # 列表点击
+    list_rect = pygame.Rect(r.left + 12, r.top + PICKER_LIST_TOP,
+                            PICKER_W - 24,
+                            PICKER_H - PICKER_LIST_TOP - PICKER_LIST_BOTTOM)
+    if list_rect.collidepoint(mouse):
+        idx = picker["scroll"] + (mouse[1] - list_rect.top - 2) // PICKER_ROW_H
+        if 0 <= idx < len(picker["entries"]):
+            name, is_dir, full = picker["entries"][idx]
+            picker["sel"] = idx
+            picker["error"] = ""
+            now = time.monotonic()
+            last_idx, last_t = picker["last_click"]
+            picker["last_click"] = (idx, now)
+            if is_dir:
+                picker.update(open_pack_picker(full))
+                play_sound(sounds, "click")
+            elif last_idx == idx and now - last_t < 0.4:
+                do_import(full)
+            else:
+                play_sound(sounds, "click")
+        return True
+    return True
+
+
 def reload_resources(resources: dict | None):
     """原地替换资源字典，保持 main 中已有引用有效。"""
     if not isinstance(resources, dict):
@@ -385,6 +587,25 @@ FX_TINTS = {"黄": (255, 236, 160, 225), "蓝": (180, 225, 255, 235)}
 FX_PARTICLE_COLORS = {"黄": (255, 236, 160), "蓝": (180, 225, 255)}
 FX_PARTICLE_COUNTS = {"黄": 4, "蓝": 3}
 FX_COLORS = ("黄", "蓝", "随机")
+# 资源包特效/粒子配置（随包切换，导入后立即生效）
+FX_PACK_OPTIONS = {"hide_particles": False}
+
+
+def _pack_fx_options(pack: str | None) -> dict:
+    """读取 info.yml 中与特效/粒子相关的开关。"""
+    hide = False
+    if pack:
+        info = os.path.join(pack, "info.yml")
+        if os.path.isfile(info):
+            try:
+                with open(info, encoding="utf-8") as f:
+                    for line in f:
+                        s = line.strip()
+                        if s.startswith("hideParticles:"):
+                            hide = "true" in s.lower()
+            except Exception:
+                pass
+    return {"hide_particles": hide}
 FX_RANDOM_YELLOW_P = 0.68               # 复刻 HTML 成品的随机分布
 
 
@@ -456,6 +677,8 @@ def load_hit_fx(pack: str | None = None) -> dict:
     use_pack = bool(pack_fx and os.path.isfile(pack_fx))
     path = pack_fx if use_pack else resource_path(os.path.join(FX_DIR, FX_RAW_FILE))
     raw = pygame.image.load(path).convert_alpha()
+    global FX_PACK_OPTIONS
+    FX_PACK_OPTIONS = _pack_fx_options(pack if use_pack else None)
     size = FX_FRAME_SIZE
     grid = _pack_hitfx_grid(pack) if use_pack else None
     if grid:
@@ -582,7 +805,7 @@ def draw_effects(screen: pygame.Surface, effects: list, fx_frames: dict, now: in
                 frame = pygame.transform.smoothscale(frame, (side, side))
             screen.blit(frame, (int(fx.x - side / 2), int(fx.y - side / 2)))
         alpha = int(round(255 * (1 - t)) / 8) * 8
-        if alpha <= 0:
+        if alpha <= 0 or FX_PACK_OPTIONS.get("hide_particles"):
             continue
         r3 = 30 * (((0.2078 * t - 1.6524) * t + 1.6399) * t + 0.4988)
         side = max(1, int(round(r3 * scale)))
@@ -779,6 +1002,10 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
 
     draw_button(screen, SETTINGS_BTN, "设置", fonts["label"], hover=SETTINGS_BTN.collidepoint(mouse))
     draw_button(screen, ADD_BTN, "添加", fonts["label"], hover=ADD_BTN.collidepoint(mouse))
+    picker = state.get("picker")
+    if picker:
+        draw_pack_picker(screen, fonts, picker, mouse)
+        return
     if not panel_visible:
         return
     panel = pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H)
@@ -844,13 +1071,9 @@ def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
                        sounds: dict | None = None, resources: dict | None = None) -> bool:
     """返回是否命中面板按钮，并按规定触发音效。"""
     if PANEL_BTNS["pack"].collidepoint(mouse):
-        path = choose_resource_pack_path()
-        if path:
-            state["status"] = import_resource_pack(path)
-            state["pack_name"] = active_pack_name()
-            reload_resources(resources)
-        else:
-            state["status"] = "已取消导入"
+        # 打开游戏内选择窗口：同一列表里显示文件夹与 .zip，可直接选
+        state["picker"] = open_pack_picker()
+        state["status"] = "选择资源包：文件夹或 ZIP 压缩包"
         play_sound(sounds, "click")
         return True
     if PANEL_BTNS["default"].collidepoint(mouse):
@@ -995,7 +1218,11 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            elif event.type == pygame.KEYDOWN:
+                continue
+            if state.get("picker") and handle_pack_picker_event(
+                    state, event, mouse, sounds, resources):
+                continue
+            if event.type == pygame.KEYDOWN:
                 handle_keydown(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 hover_settings = SETTINGS_BTN.collidepoint(mouse)
