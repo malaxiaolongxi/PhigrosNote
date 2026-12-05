@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# PyInstaller 构建产物
+build/
+dist/
+dist_*/
+src/build/
+src/dist_*/
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# 临时验收截图
+capture*.png
+*_check.png
+*_crop.png
+*_probe.png
+fx_*.png
+panel_*.png

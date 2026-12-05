@@ -1,0 +1,417 @@
+"""PhigrosNote 逻辑测试：逐项覆盖需求 1-6 的可测部分。"""
+import os
+import random
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pygame
+import PhigrosNote as app
+
+
+class TestAssets(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        pygame.display.set_mode((1, 1))
+        cls.assets = app.load_assets()
+
+    def test_01_window_constants_and_external_asset_dir(self):
+        self.assertEqual((app.WINDOW_W, app.WINDOW_H), (1440, 810))
+        self.assertEqual(app.BG_COLOR, (0, 0, 0))
+        self.assertEqual(os.path.normcase(os.path.abspath(app.game_dir())),
+                         os.path.normcase(r"D:\PhigrosNote"))
+        self.assertEqual(os.path.basename(app.ASSET_DIR), "Assets")
+
+    def test_02_asset_files_and_sizes(self):
+        for kind in app.KINDS:
+            normal, hint, box_h = self.assets[kind]
+            self.assertEqual(normal.get_width(), app.KEY_WIDTH)
+            self.assertEqual(hint.get_width(), app.KEY_WIDTH)
+            self.assertGreater(box_h, 0)
+            for name in app.FILES[kind]:
+                self.assertTrue(os.path.isfile(app.resource_path(os.path.join(app.ASSET_DIR, name))), name)
+
+    def test_03_batch_limit_but_no_total_limit(self):
+        notes = []
+        added, msg = app.add_notes(notes, "Tap", 99, "random", self.assets, random.Random(1))
+        self.assertEqual(app.MAX_BATCH, 10)
+        self.assertEqual(len(added), 10)       # 单次最多 10
+        self.assertEqual(len(notes), 10)
+        more, msg2 = app.add_notes(notes, "Drag", 10, "random", self.assets, random.Random(2))
+        self.assertEqual(len(more), 10)
+        self.assertEqual(len(notes), 20)       # 总量不设上限
+        self.assertIn("当前共 20 个", msg2)
+
+    def test_04_random_distribution_no_overlap(self):
+        notes = []
+        app.add_notes(notes, "Flick", 10, "random", self.assets, random.Random(42))
+        self.assertEqual(len(notes), 10)
+        for i in range(len(notes)):
+            for j in range(i + 1, len(notes)):
+                self.assertFalse(notes[i].rect.colliderect(notes[j].rect),
+                                 f"overlap between note {i} and {j}")
+        for n in notes:
+            self.assertTrue(app.PLAY_AREA.contains(n.rect))
+
+    def test_05_same_position(self):
+        notes = []
+        app.add_notes(notes, "Drag", 6, "same", self.assets, random.Random(3))
+        self.assertEqual(len({(n.rect.x, n.rect.y) for n in notes}), 1)
+        self.assertEqual(notes[0].rect.center, app.PLAY_AREA.center)
+
+    def test_06_same_line_detection_and_restore(self):
+        notes = [
+            app.NoteKey("Tap", pygame.Rect(300, 390, 220, 22)),
+            app.NoteKey("Drag", pygame.Rect(600, 398, 220, 13)),
+            app.NoteKey("Flick", pygame.Rect(900, 650, 220, 44)),
+        ]
+        flags = app.mark_hint_states(notes)
+        self.assertEqual(flags, [True, True, False])
+        self.assertTrue(notes[0].hint and notes[1].hint and not notes[2].hint)
+        # 用垂直中心对齐：Flick 高 44 -> center 672；Drag 高 13 -> y=665
+        notes[1].rect.y = 665
+        flags = app.mark_hint_states(notes)
+        self.assertEqual(flags, [False, True, True])
+        # Tap 高 22 -> y=661 时 center=672
+        notes[0].rect.y = 661
+        flags = app.mark_hint_states(notes)
+        self.assertEqual(flags, [True, True, True])
+
+    def test_07_hint_images_differ_per_kind(self):
+        for kind in app.KINDS:
+            normal, hint, _ = self.assets[kind]
+            self.assertNotEqual(normal.get_height(), hint.get_height(),
+                                f"{kind}: 双押图应带额外提示区域")
+            self.assertIsNotNone(hint)
+
+    def test_08_diagonal_proportional_scaling(self):
+        start = pygame.Rect(100, 100, 220, 60)
+        r = app.scaled_from_drag(start, (0, 0), (44, 8))   # dx+dy=52, denom=280 -> 1.186
+        self.assertGreater(r.width, start.width)
+        self.assertLess(abs(r.width / r.height - start.width / start.height), 0.02)
+        r2 = app.scaled_from_drag(start, (0, 0), (10000, 10000))
+        self.assertLessEqual(r2.width / start.width, app.MAX_SCALE + 0.01)
+        r3 = app.scaled_from_drag(start, (0, 0), (-10000, -10000))
+        self.assertGreaterEqual(r3.width / start.width, app.MIN_SCALE - 0.01)
+        self.assertLess(abs(r3.width / r3.height - start.width / start.height), 0.02)
+
+    def test_09_hand_cursor_only_in_edit_mode(self):
+        notes = [app.NoteKey("Tap", pygame.Rect(300, 300, 220, 22))]
+        self.assertFalse(app.is_hand_cursor((400, 310), notes, False, False))
+        self.assertTrue(app.is_hand_cursor((400, 310), notes, False, True))
+        self.assertTrue(app.is_hand_cursor((50, 30), notes, False, False))  # 设置按钮
+        self.assertFalse(app.is_hand_cursor((1200, 800), notes, False, True))
+        self.assertTrue(app.is_hand_cursor((200, 220), notes, True, False))  # 面板按钮区域
+
+    def test_10_f11_toggle_handler(self):
+        calls = []
+        original = pygame.display.toggle_fullscreen
+        pygame.display.toggle_fullscreen = lambda: calls.append(1)
+        try:
+            self.assertTrue(app.handle_keydown(pygame.K_F11))
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(app.handle_keydown(pygame.K_ESCAPE))
+            self.assertEqual(len(calls), 1)
+        finally:
+            pygame.display.toggle_fullscreen = original
+
+    def test_11_panel_click_add_pins_panel(self):
+        state = {"kind": "Tap", "count": 2, "mode": "same", "pinned": False,
+                 "hide_at": 0.0, "status": ""}
+        notes = []
+        r = app.PANEL_BTNS["add"].center
+        self.assertTrue(app.handle_panel_click(state, r, notes, self.assets, random.Random(5)))
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(state["pinned"])
+        self.assertIn("已添加", state["status"])
+        # 点击关闭 -> 取消常驻
+        self.assertTrue(app.handle_panel_click(state, app.PANEL_BTNS["close"].center,
+                                               notes, self.assets, random.Random(5)))
+        self.assertFalse(state["pinned"])
+
+    def test_12_count_button_clamps_to_batch(self):
+        state = {"kind": "Tap", "count": 1, "mode": "same", "pinned": False,
+                 "hide_at": 0.0, "status": ""}
+        notes = []
+        for _ in range(15):
+            app.handle_panel_click(state, app.PANEL_BTNS["plus"].center,
+                                   notes, self.assets, random.Random(1))
+        self.assertEqual(state["count"], 10)
+
+    def test_13_white_dot_only_in_edit_mode(self):
+        note = app.NoteKey("Tap", pygame.Rect(10, 10, 220, 44))
+        center = app.resize_handle(note).center
+        surf = pygame.Surface((240, 60), pygame.SRCALPHA)
+        note.draw(surf, self.assets)
+        self.assertNotEqual(surf.get_at(center), (255, 255, 255, 255))  # 非编辑模式无手柄
+        surf.fill((0, 0, 0, 0))
+        note.draw(surf, self.assets, edit_mode=True)
+        self.assertEqual(surf.get_at(center), (255, 255, 255, 255))  # 白色实心圆点
+
+    def test_14_edit_button_toggles_mode(self):
+        state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": False,
+                 "hide_at": 0.0, "status": "", "edit_mode": False}
+        notes = []
+        c = app.PANEL_BTNS["edit"].center
+        self.assertTrue(app.handle_panel_click(state, c, notes, self.assets, random.Random(1)))
+        self.assertTrue(state["edit_mode"])
+        self.assertIn("编辑模式", state["status"])
+        self.assertTrue(app.handle_panel_click(state, c, notes, self.assets, random.Random(1)))
+        self.assertFalse(state["edit_mode"])
+
+    def test_15_audio_files_exist_and_mapping(self):
+        for key, filename in app.AUDIO_FILES.items():
+            self.assertTrue(os.path.isfile(app.resource_path(os.path.join(app.AUDIO_DIR, filename))),
+                            filename)
+        for kind in app.KINDS:
+            self.assertIn(kind, app.AUDIO_FILES)
+
+    def test_16_panel_and_settings_sound_events(self):
+        log = []
+        class Recorder:
+            def __init__(self, name):
+                self.name = name
+            def play(self):
+                log.append(self.name)
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": False,
+                 "hide_at": 0.0, "status": "", "edit_mode": False}
+        notes = []
+        def click(name):
+            app.handle_panel_click(state, app.PANEL_BTNS[name].center,
+                                   notes, self.assets, random.Random(1), sounds)
+        for name in ("tap", "plus", "same", "add", "edit", "edit", "close"):
+            click(name)
+        self.assertEqual(log, ["click", "click", "click", "click", "click", "back", "exit"])
+        log.clear()
+        click("minus")  # 减少数量未列入发声范围
+        self.assertEqual(log, [])
+        log.clear()
+        app.handle_settings_click(state, sounds)
+        self.assertEqual(log, ["enter"])
+        log.clear()
+        app.handle_settings_click(state, sounds)
+        self.assertEqual(log, ["exit"])
+
+    def test_17_note_click_sound_only_outside_edit_mode(self):
+        log = []
+        class Recorder:
+            def __init__(self, name):
+                self.name = name
+            def play(self):
+                log.append(self.name)
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        notes = [app.NoteKey("Flick", pygame.Rect(500, 500, 220, 44)),
+                 app.NoteKey("Drag", pygame.Rect(800, 500, 220, 32))]
+        state = {"edit_mode": False, "drag": None, "resize": None}
+        self.assertTrue(app.handle_note_click(state, notes, (600, 510), sounds))
+        self.assertEqual(log, ["Flick"])
+        self.assertIsNone(state["drag"])
+        log.clear()
+        state["edit_mode"] = True
+        self.assertTrue(app.handle_note_click(state, notes, (600, 510), sounds))
+        self.assertEqual(log, [])
+        self.assertIsNotNone(state["drag"])
+
+    def test_18_capture_entry_exists(self):
+        self.assertTrue(callable(app.capture_mode))
+
+    def test_19_hit_fx_asset_and_frames(self):
+        path = app.resource_path(os.path.join(app.FX_DIR, app.FX_RAW_FILE))
+        self.assertTrue(os.path.isfile(path), path)
+        frames = app.load_hit_fx()
+        self.assertEqual(set(frames), {"黄", "蓝"})
+        for color in ("黄", "蓝"):
+            # 帧数随资源包 info.yml 的 hitFx 网格变化（内置 30 帧，官皮包可能更多）
+            self.assertGreaterEqual(len(frames[color]), 1)
+            self.assertEqual(frames[color][0].get_size(),
+                             (app.FX_FRAME_SIZE, app.FX_FRAME_SIZE))
+            # 关键：至少要有可见帧，避免图集切空导致点击无特效
+            self.assertTrue(any(
+                max(f.get_at((x, y))[3] for y in range(0, 256, 16)
+                    for x in range(0, 256, 16)) > 0
+                for f in frames[color]))
+
+    def test_20_fx_color_selection_and_spawn(self):
+        class StubRNG:
+            def __init__(self, value=0.1):
+                self.value = value
+            def random(self):
+                return self.value
+            def uniform(self, a, b):
+                return (a + b) / 2
+        state = {"fx_color": "黄"}
+        effects = []
+        self.assertEqual(app.spawn_hit_effect(state, (500, 400), effects, StubRNG()), "黄")
+        state["fx_color"] = "蓝"
+        self.assertEqual(app.spawn_hit_effect(state, (500, 400), effects, StubRNG()), "蓝")
+        state["fx_color"] = "随机"
+        self.assertEqual(app.spawn_hit_effect(state, (500, 400), effects, StubRNG(0.1)), "黄")
+        self.assertEqual(app.spawn_hit_effect(state, (500, 400), effects, StubRNG(0.9)), "蓝")
+        self.assertEqual(len(effects), 4)
+        fx = effects[0]
+        self.assertEqual(len(fx.rand), app.FX_PARTICLE_COUNTS["黄"])
+
+    def test_21_fx_progress_and_render(self):
+        class StubRNG:
+            def random(self): return 0.1
+            def uniform(self, a, b): return (a + b) / 2
+        fx = app.HitEffect(400, 400, "黄", StubRNG())
+        fx.start = pygame.time.get_ticks() - app.FX_DURATION // 2
+        self.assertAlmostEqual(app.effect_progress(fx, pygame.time.get_ticks()), 0.5, delta=0.05)
+        fx.start = pygame.time.get_ticks() - app.FX_DURATION * 2
+        self.assertEqual(app.effect_progress(fx, pygame.time.get_ticks()), 1.0)
+        fx.start = pygame.time.get_ticks() - 190
+        frames = app.load_hit_fx(pack="")
+        screen = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        screen.fill((0, 0, 0))
+        app.draw_effects(screen, [fx], frames, pygame.time.get_ticks())
+        changed = any(screen.get_at((x, y))[:3] != (0, 0, 0)
+                      for x in range(300, 500, 10) for y in range(300, 500, 10))
+        self.assertTrue(changed)
+
+    def test_22_color_buttons_and_note_fx(self):
+        log = []
+        class Recorder:
+            def __init__(self, name): self.name = name
+            def play(self): log.append(self.name)
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": True,
+                 "hide_at": 0.0, "status": "", "edit_mode": False, "fx_color": "随机"}
+        notes = [app.NoteKey("Tap", pygame.Rect(500, 500, 220, 44))]
+        for key, color in (("fx_yellow", "黄"), ("fx_blue", "蓝"), ("fx_random", "随机")):
+            app.handle_panel_click(state, app.PANEL_BTNS[key].center,
+                                   notes, self.assets, random.Random(1), sounds)
+            self.assertEqual(state["fx_color"], color)
+        self.assertEqual(log, ["click", "click", "click"])
+        effects = []
+        state["fx_color"] = "黄"
+        app.handle_note_click(state, notes, (600, 510), sounds, effects, random.Random(1))
+        self.assertEqual(len(effects), 1)
+        self.assertEqual(effects[0].color, "黄")
+        state["edit_mode"] = True
+        app.handle_note_click(state, notes, (600, 510), sounds, effects, random.Random(1))
+        self.assertEqual(len(effects), 1)  # 编辑模式不生成特效
+
+    def test_23_note_image_scales_with_rect(self):
+        """拖动白点改的是 rect；贴图必须跟着 rect 实时放大，不能固定 220px。"""
+        note = app.NoteKey("Tap", pygame.Rect(50, 20, 220, 44))
+        surf = pygame.Surface((1200, 300), pygame.SRCALPHA)
+        note.draw(surf, self.assets)
+        small = surf.get_bounding_rect().width
+        note.rect = pygame.Rect(50, 20, 440, 88)
+        surf.fill((0, 0, 0, 0))
+        note.draw(surf, self.assets)
+        large = surf.get_bounding_rect().width
+        self.assertGreater(small, 200)
+        self.assertLess(abs(large - 2 * small), 4)
+        # 双押图切换后的缓存 key 也要跟着尺寸更新
+        note.hint = True
+        surf.fill((0, 0, 0, 0))
+        note.draw(surf, self.assets)
+        self.assertGreater(surf.get_bounding_rect().width, 400)
+
+    def test_24_white_dot_and_handle_scale_with_note(self):
+        small = app.NoteKey("Tap", pygame.Rect(10, 10, 220, 44))
+        large = app.NoteKey("Tap", pygame.Rect(10, 10, 440, 88))
+        self.assertEqual(app.resize_handle(small),
+                         pygame.Rect(small.rect.right - 18, small.rect.bottom - 18, 18, 18))
+        self.assertGreater(app.handle_radius(large), app.handle_radius(small))
+        self.assertGreater(app.resize_handle(large).width, app.resize_handle(small).width)
+        # 手柄中心始终贴着白点中心
+        for n in (small, large):
+            r = app.handle_radius(n)
+            m = r + 3
+            self.assertEqual(app.resize_handle(n).center,
+                             (n.rect.right - m, n.rect.bottom - m))
+
+    def test_25_live_drag_updates_dot_and_note_size(self):
+        note = app.NoteKey("Tap", pygame.Rect(60, 30, 220, 44))
+        start_rect = note.rect.copy()
+        widths, radii = [], []
+        for dx in (0, 20, 40, 60):
+            note.rect = app.scaled_from_drag(start_rect, (0, 0), (dx, dx))
+            surf = pygame.Surface((1000, 300), pygame.SRCALPHA)
+            note.draw(surf, self.assets, edit_mode=True)
+            widths.append(surf.get_bounding_rect().width)
+            radii.append(app.handle_radius(note))
+        self.assertEqual(widths, sorted(widths))
+        self.assertEqual(radii, sorted(radii))
+        self.assertGreater(widths[-1], widths[0])
+        self.assertGreater(radii[-1], radii[0])
+
+    def test_26_effect_keeps_phigros_note_ratio(self):
+        """特效/按键 = 原版实测 347/247（横条247px，爆闪框347px），缩放后比例不变。"""
+        self.assertAlmostEqual(app.FX_NOTE_RATIO, 347 / 247, places=6)
+        note = app.NoteKey("Tap", pygame.Rect(500, 400, 220, 44))
+        effects = []
+        app.spawn_hit_effect({"fx_color": "黄"}, (600, 410), effects,
+                             random.Random(1), note)
+        fx = effects[0]
+        self.assertAlmostEqual(fx.scale, app.FX_SCALE)
+        self.assertAlmostEqual(app.FX_FRAME_SIZE * fx.scale / note.rect.width,
+                               app.FX_NOTE_RATIO, places=6)
+        note.rect = pygame.Rect(500, 400, 440, 88)
+        app.spawn_hit_effect({"fx_color": "黄"}, (600, 410), effects,
+                             random.Random(1), note)
+        self.assertAlmostEqual(effects[-1].scale, app.FX_SCALE * 2)
+
+    def test_29_effect_spawns_at_note_center(self):
+        """特效必须在按键中心爆出，与鼠标点在按键哪个位置无关。"""
+        note = app.NoteKey("Tap", pygame.Rect(500, 400, 220, 44))
+        effects = []
+        app.spawn_hit_effect({"fx_color": "黄"}, (505, 405), effects,
+                             random.Random(1), note)  # 点按键左上角
+        app.spawn_hit_effect({"fx_color": "黄"}, (710, 440), effects,
+                             random.Random(1), note)  # 点按键右下角
+        self.assertEqual((effects[0].x, effects[0].y), note.rect.center)
+        self.assertEqual((effects[1].x, effects[1].y), note.rect.center)
+        self.assertEqual(effects[0].x, effects[1].x)
+        self.assertEqual(effects[0].y, effects[1].y)
+
+    def test_30_click_effect_uses_note_center(self):
+        """走完整条点击链路，点按键边缘特效仍落在中心。"""
+        notes = [app.NoteKey("Tap", pygame.Rect(500, 400, 220, 44))]
+        effects = []
+        state = {"edit_mode": False, "fx_color": "黄"}
+        app.handle_note_click(state, notes, (508, 408), {}, effects, random.Random(1))
+        self.assertEqual(len(effects), 1)
+        self.assertEqual((effects[0].x, effects[0].y), notes[0].rect.center)
+
+    def test_27_effect_render_size_follows_note(self):
+        class StubRNG:
+            def random(self): return 0.1
+            def uniform(self, a, b): return (a + b) / 2
+        frames = app.load_hit_fx(pack="")
+        def visible_width(screen):
+            xs = []
+            for y in range(330, 470, 4):
+                for x in range(300, 1100, 2):
+                    if screen.get_at((x, y))[:3] != (0, 0, 0):
+                        xs.append(x)
+            return max(xs) - min(xs) if xs else 0
+        bounds = []
+        for width in (220, 440):
+            fx = app.HitEffect(700, 400, "黄", StubRNG(),
+                               app.FX_SCALE * width / app.KEY_WIDTH)
+            fx.rand = []  # 只量爆闪贴图本身，排除随机粒子干扰
+            fx.start = pygame.time.get_ticks() - 190
+            screen = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+            screen.fill((0, 0, 0))
+            app.draw_effects(screen, [fx], frames, pygame.time.get_ticks())
+            bounds.append(visible_width(screen))
+        self.assertGreater(bounds[0], 0)
+        self.assertGreater(bounds[1], bounds[0] * 1.8)
+
+    def test_28_click_passes_note_scale_to_effect(self):
+        notes = [app.NoteKey("Flick", pygame.Rect(500, 500, 330, 66))]
+        effects = []
+        app.handle_note_click({"edit_mode": False}, notes, (600, 510),
+                              {}, effects, random.Random(1))
+        self.assertEqual(len(effects), 1)
+        self.assertAlmostEqual(effects[0].scale, app.FX_SCALE * 1.5)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,14 @@
+name: "Bocchi the Rock 孤独摇滚"
+author: XingLuELEC & 纸川OvO
+description: 使用时记得标注作者哦~（打击音效来自：小赵同学；发布改包二创前请获得本人（星鹿ELEC & 纸川OvO）的同意）
+hitFx: [8, 8]
+holdAtlas: [100, 400]
+holdAtlasMH: [702, 701]
+hitFxScale: 2.15
+hitFxRotate: true
+hideParticles: true
+holdCompact: true
+hitFxDuration: 0.7
+colorPerfect: 0xF6AFBF
+colorGood: 0x7083C2
+#尉迟孤莲到此一游（呱！我不要被鹿子超口牙~

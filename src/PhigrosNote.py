@@ -1,0 +1,1134 @@
+"""PhigrosNote - 判定键布局与双押提示小工具 (pygame)"""
+from __future__ import annotations
+
+import math
+import os
+import random
+import re
+import shutil
+import sys
+import time
+import zipfile
+
+import pygame
+
+# ---------- 常量 / 可调参数 ----------
+WINDOW_W, WINDOW_H = 1440, 810   # 16:9，窗口含标题栏后仍完整落在 1080p 屏幕内
+BG_COLOR = (0, 0, 0)
+KEY_WIDTH = 220                 # 判定键默认显示宽度(px)，高度按原图比例
+PHIGROS_NOTE_PX = 989           # 原版 Note 贴图宽度（noteScaleRatio 的基准）
+SAME_LINE_TOL = 12              # 同水平线判定容差(px)，以垂直中心为准
+MAX_BATCH = 10                  # 单次批量添加上限（总量不限制）
+MIN_SCALE, MAX_SCALE = 0.4, 3.0 # 缩放范围
+ASSET_DIR = "Assets"            # 游戏目录下的素材目录（外置，不打包进 exe）
+AUDIO_DIR = os.path.join(ASSET_DIR, "Audio")
+PANEL_X, PANEL_Y = 20, 62
+PANEL_W, PANEL_H = 310, 580
+SETTINGS_BTN = pygame.Rect(20, 16, 90, 34)
+ADD_BTN = pygame.Rect(120, 16, 90, 34)
+PLAY_AREA = pygame.Rect(340, 90, WINDOW_W - 360, WINDOW_H - 130)
+KINDS = ("Tap", "Drag", "Flick")
+FILES = {
+    # 内置默认素材；导入资源包后由包内同名/官皮命名文件覆盖。
+    "Tap":   ("Tap.png",   "TapHL.png"),
+    "Drag":  ("Drag.png",  "DragHL.png"),
+    "Flick": ("Flick.png", "FlickHL.png"),
+    "Hold":  ("Hold.png",  "HoldHL.png"),
+}
+# 官皮资源包（PhiPack 等 respack 格式）使用的命名。
+PACK_FILES = {
+    "Tap":   ("click.png", "click_mh.png"),
+    "Drag":  ("drag.png",  "drag_mh.png"),
+    "Flick": ("flick.png", "flick_mh.png"),
+    "Hold":  ("hold.png",  "hold_mh.png"),
+}
+PACK_AUDIO = {"Tap": "click.ogg", "Drag": "drag.ogg", "Flick": "flick.ogg"}
+PACKS_DIR = os.path.join(ASSET_DIR, "Packs")
+PACK_CONFIG = os.path.join(ASSET_DIR, "active_pack.txt")
+PANEL_BTNS = {
+    "tap":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 52,  84, 34),
+    "drag":   pygame.Rect(PANEL_X + 110, PANEL_Y + 52,  84, 34),
+    "flick":  pygame.Rect(PANEL_X + 204, PANEL_Y + 52,  84, 34),
+    "minus":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 106, 34, 32),
+    "count":  pygame.Rect(PANEL_X + 58,  PANEL_Y + 106, 50, 32),
+    "plus":   pygame.Rect(PANEL_X + 116, PANEL_Y + 106, 34, 32),
+    "same":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 152, 128, 34),
+    "random": pygame.Rect(PANEL_X + 154, PANEL_Y + 152, 138, 34),
+    "add":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 205, 130, 38),
+    "clear":  pygame.Rect(PANEL_X + 158, PANEL_Y + 205, 134, 38),
+    "fx_yellow": pygame.Rect(PANEL_X + 16,  PANEL_Y + 272, 84, 34),
+    "fx_blue":   pygame.Rect(PANEL_X + 110, PANEL_Y + 272, 84, 34),
+    "fx_random": pygame.Rect(PANEL_X + 204, PANEL_Y + 272, 84, 34),
+    "edit":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 318, 130, 34),
+    "fx_back":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 386, 130, 30),
+    "fx_front": pygame.Rect(PANEL_X + 158, PANEL_Y + 386, 134, 30),
+    "del_on":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 452, 130, 30),
+    "del_off":  pygame.Rect(PANEL_X + 158, PANEL_Y + 452, 134, 30),
+    "pack":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 500, 194, 34),
+    "default": pygame.Rect(PANEL_X + 216, PANEL_Y + 500, 78, 34),
+    "close":  pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
+}
+
+
+def enable_dpi_awareness():
+    """让窗口按物理像素创建。
+
+    未声明 DPI 感知时，Windows 会把 1440x810 的逻辑窗口按 125% 放大成
+    1800x1012（含边框 1820x1161），比 1080p 屏幕还高，标题栏被顶到屏幕外，
+    导致窗口无法拖动。必须在 pygame.init() 之前调用。
+    """
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)   # PER_MONITOR_AWARE
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def set_app_user_model_id():
+    """给进程一个独立 AppUserModelID。
+
+    不设置时，任务栏按钮可能沿用 Python/宿主程序的图标并与其合并；设置后
+    任务栏固定使用本 exe 内嵌图标，与标题栏、文件夹图标保持一致。
+    """
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "PigeonGames.PhigrosNote")
+    except Exception:
+        pass
+
+
+def set_window_icon():
+    """窗口/任务栏图标：读取 Assets/icon.png（phi 2.0 标志），缺失则保持默认。"""
+    try:
+        icon = pygame.image.load(resource_path(os.path.join(ASSET_DIR, "icon.png")))
+        pygame.display.set_icon(icon)
+    except Exception:
+        pass
+
+
+def center_window():
+    """把窗口居中到主屏工作区，保证顶部标题栏始终在屏幕内、可拖动。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = pygame.display.get_wm_info().get("window")
+        if not hwnd:
+            return
+        u = ctypes.windll.user32
+        rect = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(rect))
+        w, h = rect.right - rect.left, rect.bottom - rect.top
+        work = wintypes.RECT()
+        # SPI_GETWORKAREA：排除任务栏的可用桌面区域
+        u.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)
+        avail_w = work.right - work.left
+        avail_h = work.bottom - work.top
+        x = work.left + max(0, (avail_w - w) // 2)
+        y = work.top + max(0, (avail_h - h) // 2)
+        u.SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004)  # NOSIZE | NOZORDER
+    except Exception:
+        pass
+
+
+def game_dir() -> str:
+    """游戏目录：exe 所在目录；源码运行时取 src 的上一级。"""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def resource_path(rel: str) -> str:
+    """直接读取游戏目录下素材目录中的文件。"""
+    return os.path.join(game_dir(), rel)
+
+
+def active_pack_dir() -> str | None:
+    """返回当前启用的资源包目录；未导入或记录失效时返回 None。"""
+    try:
+        with open(resource_path(PACK_CONFIG), encoding="utf-8") as f:
+            name = f.read().strip()
+    except OSError:
+        return None
+    if not name:
+        return None
+    path = resource_path(os.path.join(PACKS_DIR, name))
+    return path if os.path.isdir(path) else None
+
+
+def active_pack_name() -> str:
+    path = active_pack_dir()
+    return os.path.basename(path) if path else "默认"
+
+
+def _pack_has_notes(folder: str) -> bool:
+    names = {n for group in PACK_FILES.values() for n in group}
+    return any(os.path.isfile(os.path.join(folder, n)) for n in names)
+
+
+def import_resource_pack(src: str) -> str:
+    """导入 ZIP 或文件夹资源包到 Assets/Packs 并设为当前使用。"""
+    src = os.path.abspath(src)
+    if not os.path.exists(src):
+        return "资源包不存在"
+    base = os.path.basename(src.rstrip(os.sep))
+    name = os.path.splitext(base)[0] if os.path.isfile(src) else base
+    dest = resource_path(os.path.join(PACKS_DIR, name))
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    os.makedirs(dest, exist_ok=True)
+    if os.path.isfile(src) and src.lower().endswith(".zip"):
+        with zipfile.ZipFile(src) as zf:
+            for member in zf.namelist():
+                parts = member.replace("\\", "/").split("/")
+                if member.startswith("/") or ".." in parts:
+                    continue
+                zf.extract(member, dest)
+        entries = os.listdir(dest)
+        if len(entries) == 1:
+            inner = os.path.join(dest, entries[0])
+            if os.path.isdir(inner) and _pack_has_notes(inner):
+                for item in os.listdir(inner):
+                    shutil.move(os.path.join(inner, item), os.path.join(dest, item))
+                os.rmdir(inner)
+    else:
+        shutil.copytree(src, dest, dirs_exist_ok=True)
+    if not _pack_has_notes(dest):
+        shutil.rmtree(dest, ignore_errors=True)
+        return "资源包内未找到音符贴图"
+    with open(resource_path(PACK_CONFIG), "w", encoding="utf-8") as f:
+        f.write(name)
+    return f"已导入资源包：{name}"
+
+
+def clear_resource_pack() -> str:
+    """停用资源包，恢复 Assets 根目录的内置素材。"""
+    path = resource_path(PACK_CONFIG)
+    if os.path.isfile(path):
+        os.remove(path)
+    return "已恢复默认素材"
+
+
+def _dialog_owner():
+    try:
+        return pygame.display.get_wm_info().get("window", 0) or 0
+    except Exception:
+        return 0
+
+
+def _choose_folder_native(title: str) -> str:
+    """Windows 原生文件夹选择框（SHBrowseForFolderW），不依赖 tkinter。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class BROWSEINFOW(ctypes.Structure):
+        _fields_ = [
+            ("hwndOwner", wintypes.HWND),
+            ("pidlRoot", wintypes.LPVOID),
+            ("pszDisplayName", wintypes.LPWSTR),
+            ("lpszTitle", wintypes.LPCWSTR),
+            ("ulFlags", wintypes.UINT),
+            ("lpfn", wintypes.LPVOID),
+            ("lParam", wintypes.LPARAM),
+            ("iImage", ctypes.c_int),
+        ]
+
+    shell = ctypes.windll.shell32
+    ole = ctypes.windll.ole32
+    shell.SHBrowseForFolderW.restype = ctypes.c_void_p
+    shell.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+    shell.SHGetPathFromIDListW.restype = wintypes.BOOL
+    ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    ole.CoTaskMemFree.restype = None
+
+    display = ctypes.create_unicode_buffer(260)
+    bi = BROWSEINFOW()
+    bi.hwndOwner = _dialog_owner()
+    bi.pszDisplayName = ctypes.cast(display, wintypes.LPWSTR)
+    bi.lpszTitle = title
+    bi.ulFlags = 0x00000040 | 0x00000001   # NEWDIALOGSTYLE | RETURNONLYFSDIRS
+    pidl = shell.SHBrowseForFolderW(ctypes.byref(bi))
+    if not pidl:
+        return ""
+    path = ctypes.create_unicode_buffer(1024)
+    shell.SHGetPathFromIDListW(pidl, path)
+    ole.CoTaskMemFree(pidl)
+    return path.value
+
+
+def _choose_zip_native(title: str) -> str:
+    """Windows 原生打开文件框（GetOpenFileNameW），仅 ZIP。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", wintypes.HINSTANCE),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", wintypes.LPWSTR),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", wintypes.LPARAM),
+            ("lpfnHook", wintypes.LPVOID),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", wintypes.LPVOID),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    buf = ctypes.create_unicode_buffer(1024)
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.hwndOwner = _dialog_owner()
+    ofn.lpstrFilter = "资源包 ZIP\0*.zip\0所有文件\0*.*\0\0"
+    ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrTitle = title
+    ofn.Flags = 0x00000008 | 0x00000004 | 0x00080000 | 0x00001000  # PATHMUSTEXIST|HIDEREADONLY|EXPLORER|FILEMUSTEXIST
+    ofn.lpstrDefExt = "zip"
+    ok = ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
+    return buf.value if ok else ""
+
+
+def choose_resource_pack_path() -> str:
+    """一次入口支持 ZIP 文件和文件夹；取消时返回空串。"""
+    try:
+        path = _choose_folder_native("选择资源包文件夹（取消后可改选 ZIP）")
+        if not path:
+            path = _choose_zip_native("选择资源包 ZIP")
+        return path or ""
+    except Exception:
+        return ""
+
+
+def reload_resources(resources: dict | None):
+    """原地替换资源字典，保持 main 中已有引用有效。"""
+    if not isinstance(resources, dict):
+        return
+    for key, loader in (("assets", load_assets), ("sounds", load_sounds), ("fx", load_hit_fx)):
+        fresh = loader()
+        target = resources.get(key)
+        if isinstance(target, dict):
+            target.clear()
+            target.update(fresh)
+            resources[key] = target
+        else:
+            resources[key] = fresh
+
+
+def asset_file(kind: str, hint: bool, pack: str | None) -> str:
+    if pack:
+        for name in (PACK_FILES[kind][int(hint)], FILES[kind][int(hint)]):
+            path = os.path.join(pack, name)
+            if os.path.isfile(path):
+                return path
+    return resource_path(os.path.join(ASSET_DIR, FILES[kind][int(hint)]))
+
+
+def load_assets(pack: str | None = None) -> dict:
+    """返回 kind -> (正常图, 双押图, 统一命中框高度)。两图顶部对齐。"""
+    pack = active_pack_dir() if pack is None else pack
+    out = {}
+    for kind in KINDS:
+        normal = pygame.image.load(asset_file(kind, False, pack)).convert_alpha()
+        hint_surf = pygame.image.load(asset_file(kind, True, pack)).convert_alpha()
+
+        def scaled(surf):
+            h = max(1, round(surf.get_height() * KEY_WIDTH / surf.get_width()))
+            return pygame.transform.smoothscale(surf, (KEY_WIDTH, h))
+
+        ns, hs = scaled(normal), scaled(hint_surf)
+        out[kind] = (ns, hs, max(ns.get_height(), hs.get_height()))
+    return out
+
+
+AUDIO_FILES = {
+    "Tap": "tap.wav", "Drag": "Drag.wav", "Flick": "Flick.wav",
+    "enter": "进入.wav", "exit": "退出.wav", "click": "点击.wav", "back": "返回.wav",
+}
+
+# 击打特效：交接包原版参数（30帧 256px 贴图，500ms 生命周期，黄/蓝两套着色）
+FX_DIR = os.path.join(ASSET_DIR, "FX")
+FX_RAW_FILE = "phigros_hitfx_raw.png"
+FX_FRAME_SIZE = 256
+FX_FRAME_COUNT = 30
+FX_DURATION = 500
+# 特效尺寸来自原版实机视频的像素测量（判定线右端同为 x=2153，缩放基准一致）：
+#   视频中 Tap 音符是「带箭头的横条」，圆形是击打特效的关键帧，勿混淆。
+#   最大档首帧：横条音符宽 247px（x=976..1223），爆闪框峰值 347px。
+#   => 特效框 / 按键横条 = 347 / 247 ≈ 1.405，特效严格按这个比例跟随按键宽度。
+FX_NOTE_RATIO = 347.0 / 247.0     # ≈ 1.405，原版实测特效框/横条比例
+
+
+def effect_scale_for(note_width: float) -> float:
+    """按原版实测比例，把横条宽度换算成特效帧绘制倍数。"""
+    return (FX_NOTE_RATIO * float(note_width)) / FX_FRAME_SIZE
+
+
+FX_SCALE = effect_scale_for(KEY_WIDTH)   # 默认按键 220px 时的特效倍数（约 1.234）
+FX_TINTS = {"黄": (255, 236, 160, 225), "蓝": (180, 225, 255, 235)}
+FX_PARTICLE_COLORS = {"黄": (255, 236, 160), "蓝": (180, 225, 255)}
+FX_PARTICLE_COUNTS = {"黄": 4, "蓝": 3}
+FX_COLORS = ("黄", "蓝", "随机")
+FX_RANDOM_YELLOW_P = 0.68               # 复刻 HTML 成品的随机分布
+
+
+def load_sounds(pack: str | None = None) -> dict:
+    """加载音效；无音频设备时静默降级，不让程序崩。资源包音效优先。"""
+    try:
+        pygame.mixer.init()
+    except Exception:
+        return {}
+    pack = active_pack_dir() if pack is None else pack
+    out = {}
+    for key, filename in AUDIO_FILES.items():
+        try:
+            out[key] = pygame.mixer.Sound(resource_path(os.path.join(AUDIO_DIR, filename)))
+        except Exception:
+            pass
+    if pack:
+        for key, filename in PACK_AUDIO.items():
+            path = os.path.join(pack, filename)
+            if os.path.isfile(path):
+                try:
+                    out[key] = pygame.mixer.Sound(path)
+                except Exception:
+                    pass
+    return out
+
+
+def play_sound(sounds: dict | None, key: str):
+    if not sounds:
+        return
+    sound = sounds.get(key)
+    if sound is not None:
+        sound.play()
+
+
+def _pack_hitfx_grid(pack: str | None):
+    """读取官皮 info.yml 里的 hitFx: [cols, rows] 网格声明。
+
+    官方资源包的特效图集未必是 256px 单格（例如 8000x8000 按 8x8 切），
+    硬按 256 切会把整帧切空，导致点击看不到特效。
+    """
+    if not pack:
+        return None
+    path = os.path.join(pack, "info.yml")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip().startswith("hitFx:"):
+                    nums = re.findall(r"\d+", line.split(":", 1)[1])
+                    if len(nums) >= 2:
+                        cols, rows = int(nums[0]), int(nums[1])
+                        if cols > 0 and rows > 0:
+                            return cols, rows
+    except Exception:
+        pass
+    return None
+
+
+def load_hit_fx(pack: str | None = None) -> dict:
+    """切分特效图集并按黄/蓝着色。
+
+    优先按资源包 info.yml 的 hitFx 网格切；没有声明时退回 256px 等分网格。
+    每帧统一缩放到 FX_FRAME_SIZE，后续按按键宽度缩放绘制。
+    """
+    pack = active_pack_dir() if pack is None else pack
+    pack_fx = os.path.join(pack, "hit_fx.png") if pack else ""
+    use_pack = bool(pack_fx and os.path.isfile(pack_fx))
+    path = pack_fx if use_pack else resource_path(os.path.join(FX_DIR, FX_RAW_FILE))
+    raw = pygame.image.load(path).convert_alpha()
+    size = FX_FRAME_SIZE
+    grid = _pack_hitfx_grid(pack) if use_pack else None
+    if grid:
+        cols, rows = grid
+    else:
+        cols = max(1, raw.get_width() // size)
+        rows = max(1, raw.get_height() // size)
+    fw = max(1, raw.get_width() // cols)
+    fh = max(1, raw.get_height() // rows)
+    count = max(1, cols * rows)
+    out = {}
+    for color, tint in FX_TINTS.items():
+        frames = []
+        for i in range(count):
+            rect = (i % cols * fw, i // cols * fh, fw, fh)
+            frame = raw.subsurface(rect).copy()
+            if (fw, fh) != (size, size):
+                frame = pygame.transform.smoothscale(frame, (size, size))
+            frame.fill(tint, special_flags=pygame.BLEND_RGBA_MULT)  # 逐通道乘色 + 原版透明度
+            frames.append(frame)
+        out[color] = frames
+    return out
+
+
+class HitEffect:
+    def __init__(self, x: float, y: float, color: str, rng, scale: float = FX_SCALE):
+        self.x, self.y = x, y
+        self.color = color
+        self.scale = scale          # 特效绘制倍数，随被点击按键当前宽度变化
+        self.start = pygame.time.get_ticks()
+        self.duration = FX_DURATION
+        self.rand = [(rng.uniform(185, 265), rng.uniform(0, 2 * math.pi))
+                     for _ in range(FX_PARTICLE_COUNTS[color])]
+
+
+_CONTENT_CENTER_CACHE: dict[int, float] = {}
+
+
+def _content_center_ratio(surf: pygame.Surface) -> float:
+    """贴图可见内容（非透明像素）垂直中心占高度的比例。
+
+    不少资源包的贴图带透明留白，直接取几何中点会偏离真正的横条中轴。
+    """
+    key = id(surf)
+    ratio = _CONTENT_CENTER_CACHE.get(key)
+    if ratio is None:
+        try:
+            rects = pygame.mask.from_surface(surf).get_bounding_rects()
+            if rects:
+                bb = rects[0]
+                for r in rects[1:]:
+                    bb = bb.union(r)
+                ratio = bb.centery / float(surf.get_height())
+            else:
+                ratio = 0.5
+        except Exception:
+            ratio = 0.5
+        _CONTENT_CENTER_CACHE[key] = ratio
+    return ratio
+
+
+def note_visual_center(note, assets: dict | None = None, kind_hint: bool | None = None):
+    """按键「可见横条」的垂直中心（图片内容的中轴）。
+
+    贴图按宽度等比缩放后顶部对齐绘制在 rect.y，且图内常有透明留白，rect.centery
+    并不等于按键图形中心。这里按真实绘制的贴图尺寸 + 可见内容比例求中心，
+    特效与双押判定都以它为准。
+    """
+    x = note.rect.centerx
+    if not assets or note.kind not in assets:
+        return (x, float(note.rect.centery))
+    hint = note.hint if kind_hint is None else kind_hint
+    base = assets[note.kind][1 if hint else 0]
+    draw_h = max(1, int(round(base.get_height() * note.rect.width
+                              / float(base.get_width()))))
+    return (x, note.rect.y + draw_h * _content_center_ratio(base))
+
+
+def spawn_hit_effect(state: dict, mouse: tuple[int, int], effects: list, rng=None,
+                     note=None, assets: dict | None = None):
+    """点击按键时生成特效：固定在可见横条正中，按原版比例随按键宽度缩放。"""
+    rng = rng or random
+    setting = state.get("fx_color", "随机")
+    color = setting if setting in FX_TINTS else (
+        "黄" if rng.random() < FX_RANDOM_YELLOW_P else "蓝")
+    if note is not None:
+        # 特效从按键可见横条正中爆出，与鼠标点在按键哪个位置无关
+        x, y = note_visual_center(note, assets)
+        scale = effect_scale_for(note.rect.width)
+    else:
+        x, y = mouse
+        scale = FX_SCALE
+    effects.append(HitEffect(x, y, color, rng, scale))
+    return color
+
+
+_PARTICLE_CACHE = {}
+
+
+def _particle_surface(color: tuple[int, int, int], alpha: int, side: int) -> pygame.Surface:
+    key = (color, alpha, side)
+    surf = _PARTICLE_CACHE.get(key)
+    if surf is None:
+        surf = pygame.Surface((side, side), pygame.SRCALPHA)
+        surf.fill(color + (alpha,))
+        _PARTICLE_CACHE[key] = surf
+    return surf
+
+
+def effect_progress(fx: HitEffect, now: int) -> float:
+    return min(1.0, max(0.0, (now - fx.start) / float(fx.duration)))
+
+
+def draw_effects(screen: pygame.Surface, effects: list, fx_frames: dict, now: int):
+    """绘制 30 帧爆闪 + 径向扩散方块；所有尺寸按该次点击的按键宽度缩放。"""
+    for fx in effects:
+        t = effect_progress(fx, now)
+        scale = getattr(fx, "scale", FX_SCALE)
+        frames = fx_frames.get(fx.color, [])
+        if frames:
+            frame = frames[min(len(frames) - 1, int(t * len(frames)))]
+            side = max(1, int(round(FX_FRAME_SIZE * scale)))
+            if frame.get_width() != side:
+                frame = pygame.transform.smoothscale(frame, (side, side))
+            screen.blit(frame, (int(fx.x - side / 2), int(fx.y - side / 2)))
+        alpha = int(round(255 * (1 - t)) / 8) * 8
+        if alpha <= 0:
+            continue
+        r3 = 30 * (((0.2078 * t - 1.6524) * t + 1.6399) * t + 0.4988)
+        side = max(1, int(round(r3 * scale)))
+        spread = 9 * t / (8 * t + 1) * scale
+        surf = _particle_surface(FX_PARTICLE_COLORS[fx.color], alpha, side)
+        for dist, angle in fx.rand:
+            x = fx.x + dist * spread * math.cos(angle) - side / 2
+            y = fx.y + dist * spread * math.sin(angle) - side / 2
+            screen.blit(surf, (int(x), int(y)))
+
+
+def make_fonts() -> dict:
+    def f(size):
+        for name in ("Microsoft YaHei", "Microsoft YaHei UI", "SimHei"):
+            font = pygame.font.SysFont(name, size)
+            if font:
+                return font
+        return pygame.font.Font(None, size)
+    return {"title": f(20), "label": f(17), "small": f(14)}
+
+
+def find_note_at(mouse: tuple[int, int], notes: list[NoteKey]) -> NoteKey | None:
+    for note in reversed(notes):
+        if note.rect.collidepoint(mouse):
+            return note
+    return None
+
+
+def handle_keydown(key: int) -> bool:
+    """F11 切换窗口/全屏；返回是否处理。不设置置顶，保持普通窗口共存行为。"""
+    if key == pygame.K_F11:
+        pygame.display.toggle_fullscreen()
+        return True
+    return False
+
+
+def get_panel_rect() -> pygame.Rect:
+    return pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H)
+
+
+def is_panel_visible(state: dict, mouse: tuple[int, int], now: float) -> bool:
+    """面板只在钉住、悬停设置按钮、或已浮出后的宽限窗口内可见。
+
+    不能直接用面板矩形判定显示：面板未显示时该矩形是隐形热区，
+    鼠标路过会误触发浮出。面板矩形只用于「已显示时」续期。
+    """
+    return state["pinned"] or SETTINGS_BTN.collidepoint(mouse) or now < state["hide_at"]
+
+
+class NoteKey:
+    def __init__(self, kind: str, rect: pygame.Rect):
+        self.kind = kind
+        self.rect = rect
+        self.hint = False
+        self._draw_key = None
+        self._draw_surf = None
+
+    def draw(self, screen: pygame.Surface, assets: dict, edit_mode: bool = False):
+        base = assets[self.kind][1] if self.hint else assets[self.kind][0]
+        # 只按宽度等比缩放：保留原图宽高比，普通图/双押图顶部对齐不跳动
+        w = max(1, self.rect.width)
+        size = (w, max(1, int(round(base.get_height() * w / float(base.get_width())))))
+        key = (self.kind, self.hint, size)
+        if key != self._draw_key:
+            self._draw_surf = (base if size == base.get_size()
+                               else pygame.transform.smoothscale(base, size))
+            self._draw_key = key
+        screen.blit(self._draw_surf, (self.rect.x, self.rect.y))  # 顶部对齐，切换不跳动
+        if edit_mode:
+            # 白色实心圆点：半径随按键宽度等比变化，作为可拖动的缩放手柄
+            r = handle_radius(self)
+            m = r + 3
+            pygame.draw.circle(screen, (255, 255, 255),
+                               (int(self.rect.right - m), int(self.rect.bottom - m)), r)
+
+
+def handle_radius(note: NoteKey) -> int:
+    """手柄半径随按键缩放变化，并夹在可点击范围内。"""
+    ratio = note.rect.width / float(KEY_WIDTH)
+    return max(4, min(14, int(round(6 * ratio))))
+
+
+def resize_handle(note: NoteKey) -> pygame.Rect:
+    """手柄热区与绘制出的白点完全对齐。"""
+    m = handle_radius(note) + 3
+    cx, cy = note.rect.right - m, note.rect.bottom - m
+    return pygame.Rect(cx - m, cy - m, 2 * m, 2 * m)
+
+
+def random_note_rect(kind: str, assets: dict, rng: random.Random,
+                     occupied: list[pygame.Rect], attempts: int = 400) -> pygame.Rect:
+    """随机放置：优先无重叠(带6px间距)；空间不足时允许重叠。"""
+    w, h = KEY_WIDTH, assets[kind][2]
+    x0 = max(0, PLAY_AREA.x)
+    y0 = max(0, PLAY_AREA.y)
+    x1 = max(x0, min(WINDOW_W, PLAY_AREA.right) - w)
+    y1 = max(y0, min(WINDOW_H, PLAY_AREA.bottom) - h)
+    fallback = None
+    for _ in range(attempts):
+        r = pygame.Rect(rng.randint(x0, x1), rng.randint(y0, y1), w, h)
+        if fallback is None:
+            fallback = r
+        if all(not r.inflate(12, 12).colliderect(o) for o in occupied):
+            return r
+    return fallback  # 试满仍无空位 -> 允许重叠
+
+
+def add_notes(notes: list[NoteKey], kind: str, count: int, mode: str,
+              assets: dict, rng: random.Random | None = None) -> tuple[list[NoteKey], str]:
+    """添加按键：单次上限 MAX_BATCH(10)，总量不限，mode = same | random。"""
+    rng = rng or random.Random()
+    n = max(1, min(MAX_BATCH, int(count)))
+    added = []
+    occupied = [k.rect for k in notes]
+    if mode == "same":
+        base = pygame.Rect(0, 0, KEY_WIDTH, assets[kind][2])
+        base.center = PLAY_AREA.center
+        for _ in range(n):
+            r = base.copy()
+            added.append(NoteKey(kind, r))
+            occupied.append(r)
+    else:
+        for _ in range(n):
+            r = random_note_rect(kind, assets, rng, occupied)
+            added.append(NoteKey(kind, r))
+            occupied.append(r)
+    notes.extend(added)
+    msg = f"已添加 {n} 个 {kind} · 当前共 {len(notes)} 个"
+    return added, msg
+
+
+def mark_hint_states(notes: list[NoteKey], tol: int = SAME_LINE_TOL,
+                     assets: dict | None = None) -> list[bool]:
+    """同一水平线的按键使用双押图。
+
+    以「可见横条」的垂直中心为基准，而不是 rect.centery —— rect 高度包含双押
+    提示的黄边区域，直接用它会让不同高度的按键误判/漏判。传入 assets 时按实际
+    绘制的横条中心比较；未传时退回 rect 中心（兼容旧调用）。
+    """
+    centers = [note_visual_center(n, assets, kind_hint=False)[1] if assets
+               else n.rect.centery for n in notes]
+    flags = []
+    for i, c in enumerate(centers):
+        hit = any(i != j and abs(c - centers[j]) <= tol for j in range(len(notes)))
+        flags.append(hit)
+        notes[i].hint = hit
+    return flags
+
+
+def scaled_from_drag(start_rect: pygame.Rect, start_mouse: tuple[int, int],
+                     mouse: tuple[int, int]) -> pygame.Rect:
+    """右下角手柄斜向拖动 -> 等比缩放。"""
+    dx = mouse[0] - start_mouse[0]
+    dy = mouse[1] - start_mouse[1]
+    scale = 1.0 + (dx + dy) / float(start_rect.w + start_rect.h)
+    scale = min(MAX_SCALE, max(MIN_SCALE, scale))
+    w = max(60, int(round(start_rect.w * scale)))
+    h = max(18, int(round(start_rect.h * scale)))
+    return pygame.Rect(start_rect.x, start_rect.y, w, h)
+
+
+def is_hand_cursor(mouse: tuple[int, int], notes: list[NoteKey],
+                   panel_visible: bool, edit_mode: bool = False) -> bool:
+    """悬停界面或编辑模式下的按键 -> 手型光标。"""
+    rects = [SETTINGS_BTN]
+    if panel_visible:
+        rects.extend(PANEL_BTNS.values())
+    if edit_mode:
+        rects.extend(n.rect for n in notes)
+    return any(r.collidepoint(mouse) for r in rects)
+
+
+def draw_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
+                font: pygame.font.Font, selected: bool = False, hover: bool = False):
+    fill = (48, 118, 186) if selected else ((62, 62, 62) if hover else (34, 34, 34))
+    border = (130, 200, 255) if selected else (90, 90, 90)
+    pygame.draw.rect(screen, fill, rect, border_radius=6)
+    pygame.draw.rect(screen, border, rect, 1, border_radius=6)
+    label = font.render(text, True, (245, 245, 245))
+    screen.blit(label, label.get_rect(center=rect.center))
+
+
+def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
+               fonts: dict, state: dict, mouse: tuple[int, int], panel_visible: bool,
+               effects: list | None = None, fx_frames: dict | None = None):
+    screen.fill(BG_COLOR)
+    fx_behind = state.get("fx_layer", "后方") == "后方"
+    if fx_behind and effects and fx_frames:
+        draw_effects(screen, effects, fx_frames, pygame.time.get_ticks())
+    for note in notes:
+        note.draw(screen, assets, edit_mode=state.get("edit_mode", False))
+    if not fx_behind and effects and fx_frames:
+        draw_effects(screen, effects, fx_frames, pygame.time.get_ticks())
+
+    draw_button(screen, SETTINGS_BTN, "设置", fonts["label"], hover=SETTINGS_BTN.collidepoint(mouse))
+    draw_button(screen, ADD_BTN, "添加", fonts["label"], hover=ADD_BTN.collidepoint(mouse))
+    if not panel_visible:
+        return
+    panel = pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H)
+    pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
+    pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
+    title = fonts["title"].render("添加判定键", True, (255, 255, 255))
+    screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
+    draw_button(screen, PANEL_BTNS["close"], "×", fonts["small"], hover=PANEL_BTNS["close"].collidepoint(mouse))
+
+    for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
+        draw_button(screen, PANEL_BTNS[key], kind, fonts["label"],
+                    selected=state["kind"] == kind, hover=PANEL_BTNS[key].collidepoint(mouse))
+    label = fonts["label"].render("数量", True, (210, 210, 210))
+    screen.blit(label, (PANEL_X + 16, PANEL_Y + 108))
+    draw_button(screen, PANEL_BTNS["minus"], "−", fonts["label"], hover=PANEL_BTNS["minus"].collidepoint(mouse))
+    cnt = fonts["label"].render(str(state["count"]), True, (255, 255, 255))
+    screen.blit(cnt, cnt.get_rect(center=PANEL_BTNS["count"].center))
+    draw_button(screen, PANEL_BTNS["plus"], "+", fonts["label"], hover=PANEL_BTNS["plus"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["same"], "同一位置", fonts["label"],
+                selected=state["mode"] == "same", hover=PANEL_BTNS["same"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["random"], "随机分布", fonts["label"],
+                selected=state["mode"] == "random", hover=PANEL_BTNS["random"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["add"], "添加", fonts["label"], hover=PANEL_BTNS["add"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["clear"], "清空", fonts["label"], hover=PANEL_BTNS["clear"].collidepoint(mouse))
+    fx_label = fonts["small"].render("击打特效色", True, (210, 210, 210))
+    screen.blit(fx_label, (PANEL_X + 16, PANEL_Y + 253))
+    for key, label in (("fx_yellow", "黄"), ("fx_blue", "蓝"), ("fx_random", "随机")):
+        draw_button(screen, PANEL_BTNS[key], label, fonts["label"],
+                    selected=state.get("fx_color", "随机") == label,
+                    hover=PANEL_BTNS[key].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["edit"], "编辑" if not state.get("edit_mode", False) else "退出编辑",
+                fonts["label"], selected=state.get("edit_mode", False),
+                hover=PANEL_BTNS["edit"].collidepoint(mouse))
+    layer_label = fonts["small"].render("特效层级", True, (210, 210, 210))
+    screen.blit(layer_label, (PANEL_X + 16, PANEL_Y + 367))
+    draw_button(screen, PANEL_BTNS["fx_back"], "按键后方", fonts["small"],
+                selected=state.get("fx_layer", "后方") == "后方",
+                hover=PANEL_BTNS["fx_back"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["fx_front"], "按键前方", fonts["small"],
+                selected=state.get("fx_layer", "后方") == "前方",
+                hover=PANEL_BTNS["fx_front"].collidepoint(mouse))
+    del_label = fonts["small"].render("点击后删除按键", True, (210, 210, 210))
+    screen.blit(del_label, (PANEL_X + 16, PANEL_Y + 433))
+    draw_button(screen, PANEL_BTNS["del_on"], "开启", fonts["small"],
+                selected=state.get("delete_on_click", False),
+                hover=PANEL_BTNS["del_on"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["del_off"], "关闭", fonts["small"],
+                selected=not state.get("delete_on_click", False),
+                hover=PANEL_BTNS["del_off"].collidepoint(mouse))
+    pack_name = state.get("pack_name", "默认")
+    draw_button(screen, PANEL_BTNS["pack"], f"导入资源包 [{pack_name}]", fonts["small"],
+                hover=PANEL_BTNS["pack"].collidepoint(mouse))
+    draw_button(screen, PANEL_BTNS["default"], "默认", fonts["small"],
+                hover=PANEL_BTNS["default"].collidepoint(mouse))
+    status = fonts["small"].render(state["status"], True, (150, 220, 180))
+    screen.blit(status, (PANEL_X + 16, PANEL_Y + 544))
+    tip = fonts["small"].render("F11 全屏 · 编辑后拖动按键 / 拖白点缩放", True, (130, 130, 130))
+    screen.blit(tip, (PANEL_X + 16, PANEL_Y + 564))
+
+
+def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
+                       assets: dict, rng: random.Random,
+                       sounds: dict | None = None, resources: dict | None = None) -> bool:
+    """返回是否命中面板按钮，并按规定触发音效。"""
+    if PANEL_BTNS["pack"].collidepoint(mouse):
+        path = choose_resource_pack_path()
+        if path:
+            state["status"] = import_resource_pack(path)
+            state["pack_name"] = active_pack_name()
+            reload_resources(resources)
+        else:
+            state["status"] = "已取消导入"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["default"].collidepoint(mouse):
+        state["status"] = clear_resource_pack()
+        state["pack_name"] = "默认"
+        reload_resources(resources)
+        play_sound(sounds, "back")
+        return True
+    for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
+        if PANEL_BTNS[key].collidepoint(mouse):
+            state["kind"] = kind
+            play_sound(sounds, "click")
+            return True
+    if PANEL_BTNS["minus"].collidepoint(mouse):
+        state["count"] = max(1, state["count"] - 1)
+        return True
+    if PANEL_BTNS["plus"].collidepoint(mouse):
+        state["count"] = min(MAX_BATCH, state["count"] + 1)
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["same"].collidepoint(mouse):
+        state["mode"] = "same"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["random"].collidepoint(mouse):
+        state["mode"] = "random"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["add"].collidepoint(mouse):
+        _, state["status"] = add_notes(notes, state["kind"], state["count"],
+                                       state["mode"], assets, rng)
+        state["pinned"] = True  # 点击添加 -> 面板常驻
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["clear"].collidepoint(mouse):
+        notes.clear()
+        state["status"] = "已清空 · 0 个按键"
+        return True
+    for key, color in (("fx_yellow", "黄"), ("fx_blue", "蓝"), ("fx_random", "随机")):
+        if PANEL_BTNS[key].collidepoint(mouse):
+            state["fx_color"] = color
+            state["status"] = f"击打特效色：{color}"
+            play_sound(sounds, "click")
+            return True
+    if PANEL_BTNS["edit"].collidepoint(mouse):
+        entering = not state.get("edit_mode", False)
+        state["edit_mode"] = entering
+        state["status"] = ("编辑模式：拖动按键移动 / 拖白点等比缩放"
+                           if entering else "已退出编辑模式")
+        play_sound(sounds, "click" if entering else "back")
+        return True
+    if PANEL_BTNS["fx_back"].collidepoint(mouse):
+        state["fx_layer"] = "后方"
+        state["status"] = "特效层级：按键后方"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["fx_front"].collidepoint(mouse):
+        state["fx_layer"] = "前方"
+        state["status"] = "特效层级：按键前方"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["del_on"].collidepoint(mouse):
+        state["delete_on_click"] = True
+        state["status"] = "点击按键后：删除该按键"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["del_off"].collidepoint(mouse):
+        state["delete_on_click"] = False
+        state["status"] = "点击按键后：保留该按键"
+        play_sound(sounds, "click")
+        return True
+    if PANEL_BTNS["close"].collidepoint(mouse):
+        state["pinned"] = False
+        state["hide_at"] = 0
+        play_sound(sounds, "exit")
+        return True
+    return False
+
+
+def handle_settings_click(state: dict, sounds: dict | None):
+    """点击设置按钮切换面板钉住状态并播放进入/退出音。"""
+    was_pinned = state["pinned"]
+    state["pinned"] = not was_pinned
+    play_sound(sounds, "enter" if not was_pinned else "exit")
+
+
+def handle_note_click(state: dict, notes: list[NoteKey],
+                       mouse: tuple[int, int], sounds: dict | None,
+                       effects: list | None = None, rng=None,
+                       assets: dict | None = None) -> bool:
+    """点击按键：非编辑模式播放音效并生成特效；编辑模式只接管拖动/缩放，不发声不出特效。
+
+    state["delete_on_click"] 为真时，打完的按键从列表移除（特效保留）。
+    """
+    for note in reversed(notes):
+        if state["edit_mode"]:
+            if resize_handle(note).collidepoint(mouse):
+                state["resize"] = (note, note.rect.copy(), mouse)
+                return True
+            if note.rect.collidepoint(mouse):
+                state["drag"] = (note, (mouse[0] - note.rect.x, mouse[1] - note.rect.y))
+                return True
+        elif note.rect.collidepoint(mouse):
+            play_sound(sounds, note.kind)
+            if effects is not None:
+                spawn_hit_effect(state, mouse, effects, rng, note, assets)
+            if state.get("delete_on_click", False):
+                notes.remove(note)
+                state["status"] = f"已击打并移除 {note.kind} · 当前共 {len(notes)} 个"
+            return True
+    return False
+
+
+def main():
+    enable_dpi_awareness()
+    set_app_user_model_id()
+    os.environ.setdefault("SDL_VIDEO_CENTERED", "1")   # 窗口居中，标题栏始终可见
+    pygame.init()
+    pygame.display.set_mode((WINDOW_W, WINDOW_H))
+    pygame.display.set_caption("PhigrosNote")
+    set_window_icon()
+    center_window()
+    pygame.key.set_repeat(250, 60)
+    assets = load_assets()
+    fonts = make_fonts()
+    sounds = load_sounds()
+    fx_frames = load_hit_fx()
+    resources = {"assets": assets, "sounds": sounds, "fx": fx_frames}
+    notes: list[NoteKey] = []
+    effects: list[HitEffect] = []
+    state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": False,
+             "hide_at": 0.0, "status": "0 个按键 · 悬停设置开始添加",
+             "fx_color": "随机", "fx_layer": "后方", "delete_on_click": False,
+             "edit_mode": False, "pack_name": active_pack_name(),
+             "drag": None, "resize": None, "cursor": None}
+    rng = random.Random()
+    clock = pygame.time.Clock()
+    running = True
+    while running:
+        mouse = pygame.mouse.get_pos()
+        now = time.monotonic()
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                handle_keydown(event.key)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                hover_settings = SETTINGS_BTN.collidepoint(mouse)
+                panel_visible = is_panel_visible(state, mouse, now)
+                if hover_settings:
+                    # 只有点击设置按钮才发声；悬停浮出/自动收起不发声
+                    handle_settings_click(state, sounds)
+                elif ADD_BTN.collidepoint(mouse):
+                    # 独立「添加」按钮：按当前类型/数量/位置直接添加
+                    _, state["status"] = add_notes(notes, state["kind"], state["count"],
+                                                   state["mode"], assets, rng)
+                    play_sound(sounds, "click")
+                elif panel_visible and handle_panel_click(state, mouse, notes, assets, rng, sounds,
+                                                          resources):
+                    pass
+                elif handle_note_click(state, notes, mouse, sounds, effects, rng, assets):
+                    pass
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                state["drag"] = None
+                state["resize"] = None
+
+        screen = pygame.display.get_surface()
+        bounds = pygame.Rect(0, 0, *screen.get_size())
+        if state["drag"]:
+            note, (ox, oy) = state["drag"]
+            note.rect.x = mouse[0] - ox
+            note.rect.y = mouse[1] - oy
+            note.rect.clamp_ip(bounds)
+        if state["resize"]:
+            note, start_rect, start_mouse = state["resize"]
+            note.rect = scaled_from_drag(start_rect, start_mouse, mouse).clamp(bounds)
+
+        mark_hint_states(notes, assets=assets)
+        now_ticks = pygame.time.get_ticks()
+        effects[:] = [fx for fx in effects if effect_progress(fx, now_ticks) < 1.0]
+
+        hover_settings = SETTINGS_BTN.collidepoint(mouse)
+        visible_now = is_panel_visible(state, mouse, now)
+        if state["pinned"] or hover_settings or (visible_now and get_panel_rect().collidepoint(mouse)):
+            state["hide_at"] = now + 0.25
+        panel_visible = is_panel_visible(state, mouse, now)
+
+        want_cursor = pygame.SYSTEM_CURSOR_HAND if is_hand_cursor(
+            mouse, notes, panel_visible, state["edit_mode"]) else pygame.SYSTEM_CURSOR_ARROW
+        if want_cursor != state["cursor"]:
+            pygame.mouse.set_cursor(want_cursor)
+            state["cursor"] = want_cursor
+
+        draw_scene(screen, notes, assets, fonts, state, mouse, panel_visible,
+                   effects, fx_frames)
+        pygame.display.flip()
+        clock.tick(60)
+    pygame.quit()
+
+
+def capture_mode(path: str):
+    """用于自动化验收：渲染一份包含三种按键、双押提示与面板的截图。"""
+    pygame.init()
+    screen = pygame.display.set_mode((WINDOW_W, WINDOW_H))
+    assets = load_assets()
+    fonts = make_fonts()
+    notes = []
+    for i, kind in enumerate(KINDS):
+        r = pygame.Rect(360 + i * 300, 400, KEY_WIDTH, assets[kind][2])
+        notes.append(NoteKey(kind, r))
+    notes.append(NoteKey("Flick", pygame.Rect(700, 660, KEY_WIDTH, assets["Flick"][2])))
+    mark_hint_states(notes, assets=assets)
+    state = {"kind": "Drag", "count": 3, "mode": "random", "pinned": True,
+             "status": "已添加 3 个 Drag · 当前共 4 个", "edit_mode": True,
+             "fx_color": "黄", "pack_name": active_pack_name()}
+    fx_frames = load_hit_fx()
+    effects = []
+    rng_capture = random.Random(7)
+    for n in notes:
+        spawn_hit_effect(state, n.rect.center, effects, rng_capture, n, assets)
+        effects[-1].start = pygame.time.get_ticks() - 190  # 定格在 38% 进度
+    draw_scene(screen, notes, assets, fonts, state, (0, 0), True, effects, fx_frames)
+    pygame.image.save(screen, path)
+    pygame.quit()
+    print("captured:", path)
+
+
+def scale_capture_mode(path: str):
+    """验收截图：三种尺寸的按键 + 按原版比例同步缩放的击打特效。"""
+    pygame.init()
+    screen = pygame.display.set_mode((WINDOW_W, WINDOW_H))
+    assets = load_assets()
+    fonts = make_fonts()
+    notes = []
+    for i, (kind, factor) in enumerate((("Tap", 1.0), ("Drag", 1.5), ("Flick", 2.0))):
+        base_h = assets[kind][2]
+        h = max(18, int(round(base_h * factor)))
+        notes.append(NoteKey(kind, pygame.Rect(360 + i * 340, 360,
+                                               int(KEY_WIDTH * factor), h)))
+    state = {"kind": "Tap", "count": 3, "mode": "same", "pinned": False,
+             "hide_at": 0.0, "status": "", "edit_mode": True, "fx_color": "黄"}
+    effects = []
+    rng_capture = random.Random(7)
+    for n in notes:
+        spawn_hit_effect(state, n.rect.center, effects, rng_capture, n, assets)
+        effects[-1].start = pygame.time.get_ticks() - 190
+    draw_scene(screen, notes, assets, fonts, state, (0, 0), False, effects, load_hit_fx())
+    pygame.image.save(screen, path)
+    pygame.quit()
+    print("scale captured:", path)
+
+
+def probe_mode(mouse: tuple[int, int], path: str, pinned: bool = False):
+    """渲染指定鼠标位置下的真实面板可见性，用于验收悬停行为。"""
+    pygame.init()
+    screen = pygame.display.set_mode((WINDOW_W, WINDOW_H))
+    assets = load_assets()
+    fonts = make_fonts()
+    notes = [NoteKey("Tap", pygame.Rect(700, 500, KEY_WIDTH, assets["Tap"][2]))]
+    state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": pinned,
+             "hide_at": 0.0, "status": "0 个按键 · 悬停设置开始添加", "edit_mode": False}
+    visible = is_panel_visible(state, mouse, time.monotonic())
+    draw_scene(screen, notes, assets, fonts, state, mouse, visible)
+    pygame.image.save(screen, path)
+    pygame.quit()
+    print(f"probe mouse={mouse} panel_visible={visible} -> {path}")
+
+
+if __name__ == "__main__":
+    if "--capture" in sys.argv:
+        idx = sys.argv.index("--capture")
+        capture_mode(sys.argv[idx + 1] if len(sys.argv) > idx + 1 else "capture.png")
+    elif "--scale-capture" in sys.argv:
+        idx = sys.argv.index("--scale-capture")
+        scale_capture_mode(sys.argv[idx + 1] if len(sys.argv) > idx + 1 else "scale_capture.png")
+    elif "--probe" in sys.argv:
+        idx = sys.argv.index("--probe")
+        x, y = (int(v) for v in sys.argv[idx + 1].split(","))
+        probe_mode((x, y), sys.argv[idx + 2], "--pinned" in sys.argv)
+    else:
+        main()
