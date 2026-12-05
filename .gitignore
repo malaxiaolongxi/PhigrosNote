@@ -24,3 +24,6 @@ capture*.png
 *_probe.png
 fx_*.png
 panel_*.png
+probe_*.png
+scale_capture*.png
+fx_probe/
