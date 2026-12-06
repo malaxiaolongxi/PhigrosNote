@@ -66,6 +66,6 @@ python -m unittest test_logic test_bug_panel_hover -q
 
 ## 素材与致谢
 
-- 判定键、音效、特效：Phigros 官方素材（Pigeon Games），资源包格式参考社区 PhiPack
-- 图标：Phigros 2.0 前的 phi 标志（金色菱形 4p）
+- 判定键、音效、特效：Phigros 官方素材（Pigeon Games）。
+- 图标：Phigros 2.0 前的 phi 标志。
 - 本项目与 Pigeon Games 无关，仅供学习交流，请勿商用

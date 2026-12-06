@@ -380,9 +380,15 @@ class TestAssets(unittest.TestCase):
         self.assertEqual(log.count("Flick"), 0)
         app.handle_hold_notes(state, notes, (600, 505), sounds)
         self.assertEqual(log.count("Drag"), 1)
-        # 经过 Flick：只触发一次，反复经过也不再响
+        # 只点击不滑动 -> Flick 不触发
+        state["last_mouse"] = (900, 505)
+        app.handle_hold_notes(state, notes, (900, 505), sounds)
+        self.assertEqual(log.count("Flick"), 0)
+        # 滑动经过 -> 触发一次，之后反复滑动也不再响
+        state["last_mouse"] = (900, 495)
         app.handle_hold_notes(state, notes, (900, 505), sounds)
         self.assertEqual(log.count("Flick"), 1)
+        state["last_mouse"] = (900, 495)
         app.handle_hold_notes(state, notes, (900, 505), sounds)
         self.assertEqual(log.count("Flick"), 1)
         # 冷却后仍按住 Drag -> 再次触发

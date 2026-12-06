@@ -20,6 +20,7 @@ PHIGROS_NOTE_PX = 989           # 原版 Note 贴图宽度（noteScaleRatio 的�
 SAME_LINE_TOL = 12              # 同水平线判定容差(px)，以垂直中心为准
 MAX_BATCH = 10                  # 单次批量添加上限（总量不限制）
 DRAG_REPEAT_INTERVAL = 0.08     # 按住经过 Drag 的重复触发间隔(秒)
+FLICK_MOVE_THRESHOLD = 5        # Flick 判定为「滑动」的最小位移(px)，纯点击不触发
 MIN_SCALE, MAX_SCALE = 0.4, 3.0 # 缩放范围
 ASSET_DIR = "Assets"            # 游戏目录下的素材目录（外置，不打包进 exe）
 AUDIO_DIR = os.path.join(ASSET_DIR, "Audio")
@@ -1359,6 +1360,10 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
     if state.get("edit_mode"):
         return
     now = time.monotonic()
+    prev = state.get("last_mouse") or mouse
+    dx, dy = mouse[0] - prev[0], mouse[1] - prev[1]
+    # 任意方向滑动都算，只要这一帧位移够大
+    moved = (dx * dx + dy * dy) ** 0.5 >= FLICK_MOVE_THRESHOLD
     for note in notes:
         if not note.rect.collidepoint(mouse):
             continue
@@ -1370,6 +1375,8 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
         elif note.kind == "Flick":
+            if not moved:            # 只点击不滑动 -> 不触发
+                continue
             fired = state.setdefault("flick_fired", set())
             if id(note) not in fired:
                 fired.add(id(note))
@@ -1438,6 +1445,7 @@ def main():
             state.setdefault("flick_fired", set()).clear()
             state.setdefault("drag_last", {}).clear()
         state["mouse_down"] = pressed
+        state["last_mouse"] = mouse
         if pressed:
             handle_hold_notes(state, notes, mouse, sounds, effects, rng, assets)
         else:

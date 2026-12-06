@@ -1,13 +1,14 @@
-"""推送全部版本并在 GitHub 发布 Release（附便携版 exe）。
+"""推送全部版本，并为每个版本创建 GitHub Release（均可下载压缩包）。
 
 用法：
     set GITHUB_TOKEN=ghp_xxx
-    python scripts/release_github.py [标签，默认 v0.16]
+    python scripts/release_github.py
 
 效果：
     1. git push 所有提交与标签
-    2. 创建/更新 Release，正文列出更新内容
-    3. 上传 PhigrosNote.exe 作为附件，页面「Assets」里点一下即可下载运行
+    2. 每个 tag 建一个 Release，正文取该 tag 的说明；
+       GitHub 会为每个 Release 自动生成 Source code (zip)
+    3. 最新版本额外上传 PhigrosNote.zip（内含 PhigrosNote/PhigrosNote.exe，解压即玩）
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import urllib.request
 API = "https://api.github.com"
 OWNER = "malaxiaolongxi"
 REPO = "PhigrosNote"
-EXE = r"D:\PhigrosNote\PhigrosNote.exe"
+ASSET = r"D:\PhigrosNote\PhigrosNote.zip"
 
 
 def api(path: str, token: str, method: str = "GET", payload: dict | None = None):
@@ -40,32 +41,32 @@ def upload_asset(upload_url: str, token: str, path: str):
     name = os.path.basename(path)
     with open(path, "rb") as f:
         data = f.read()
-    url = f"{upload_url}?name={name}"
-    req = urllib.request.Request(url, data=data, method="POST")
+    req = urllib.request.Request(f"{upload_url}?name={name}", data=data, method="POST")
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Content-Type", "application/octet-stream")
     req.add_header("User-Agent", "PhigrosNote-Release")
-    with urllib.request.urlopen(req, timeout=600) as r:
+    with urllib.request.urlopen(req, timeout=900) as r:
         return json.loads(r.read().decode())
 
 
-BODY = """## 直接下载即玩
+def git_out(args: list[str], cwd: str) -> str:
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8").stdout.strip()
 
-点击下方 **Assets → PhigrosNote.zip** 下载，解压得到 `PhigrosNote` 文件夹，双击里面的 `PhigrosNote.exe` 即可运行（首次启动会自动生成 `Assets` 素材文件夹）。
 
-### 本版内容
-- 按住滑动判定：Drag 持续触发、Flick 每次按下只触发一次、Tap 仅点击触发
-- 添加功能独立为浮窗（类型 / 数量 / 分布 / 添加 / 清空）
-- 所有退出音效统一改为返回音效
-- 资源包导入使用 Windows 原生对话框，仅显示 .zip
-- 资源包名超宽时跑马灯滚动
-- 特效居中、双押按可见横轴判定、phi 金色菱形图标
-
-### 说明
-- 系统要求：Windows 10/11 64 位
-- 首次运行会在 exe 同目录生成 `Assets/`（贴图、音效、特效）
-- 导入的资源包写到 `Assets/Packs`，替换素材直接改 `Assets/` 里的文件即可
-"""
+def ensure_release(token: str, tag: str, body: str) -> dict:
+    try:
+        return api(f"/repos/{OWNER}/{REPO}/releases/tags/{tag}", token)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    return api(f"/repos/{OWNER}/{REPO}/releases", token, "POST", {
+        "tag_name": tag,
+        "name": f"PhigrosNote {tag}",
+        "body": body or f"{tag} 版本",
+        "draft": False,
+        "prerelease": False,
+    })
 
 
 def main():
@@ -73,38 +74,31 @@ def main():
     if not token:
         print("缺少 GITHUB_TOKEN 环境变量")
         sys.exit(1)
-    tag = sys.argv[1] if len(sys.argv) > 1 else "v0.16"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     print("推送代码与标签…")
     subprocess.run(["git", "push", "origin", "HEAD:main", "--tags"], cwd=root, check=True)
 
-    print("创建 Release…")
-    try:
-        rel = api(f"/repos/{OWNER}/{REPO}/releases/tags/{tag}", token)
-        print("已存在：", rel["html_url"])
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        rel = api(f"/repos/{OWNER}/{REPO}/releases", token, "POST", {
-            "tag_name": tag,
-            "name": f"PhigrosNote {tag}",
-            "body": BODY,
-            "draft": False,
-            "prerelease": False,
-        })
-        print("已创建：", rel["html_url"])
+    tags = [t for t in git_out(["git", "tag", "--sort=v:refname"], root).split("\n") if t]
+    print(f"共 {len(tags)} 个版本：{', '.join(tags)}")
 
-    # 已上传过同名附件则跳过
-    existing = {a["name"] for a in api(f"/repos/{OWNER}/{REPO}/releases/{rel['id']}/assets", token)}
+    latest = tags[-1] if tags else "v0.16"
+    for tag in tags:
+        body = git_out(["git", "tag", "-l", "--format=%(contents)", tag], root)
+        rel = ensure_release(token, tag, body)
+        print(f"  {tag} -> {rel['html_url']}")
+
+    print(f"\n上传运行包到最新版本 {latest}…")
+    rel = ensure_release(token, latest, "")
+    existing = {a["name"] for a in api(
+        f"/repos/{OWNER}/{REPO}/releases/{rel['id']}/assets", token)}
     if os.path.basename(ASSET) in existing:
-        print("附件已存在，跳过上传")
+        print("附件已存在，跳过")
     else:
-        print("上传 zip（约 29MB，可能需要几十秒）…")
         asset = upload_asset(rel["upload_url"].split("{")[0], token, ASSET)
         print("已上传：", asset["browser_download_url"])
 
-    print("\n完成：", rel["html_url"])
+    print("\n完成，版本列表：", f"https://github.com/{OWNER}/{REPO}/releases")
 
 
 if __name__ == "__main__":
