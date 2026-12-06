@@ -51,7 +51,7 @@ def upload_asset(upload_url: str, token: str, path: str):
 
 BODY = """## 直接下载即玩
 
-点击下方 **Assets → PhigrosNote.exe** 下载，双击运行即可，素材已内嵌，无需额外文件。
+点击下方 **Assets → PhigrosNote.zip** 下载，解压得到 `PhigrosNote` 文件夹，双击里面的 `PhigrosNote.exe` 即可运行（首次启动会自动生成 `Assets` 素材文件夹）。
 
 ### 本版内容
 - 按住滑动判定：Drag 持续触发、Flick 每次按下只触发一次、Tap 仅点击触发
@@ -63,7 +63,8 @@ BODY = """## 直接下载即玩
 
 ### 说明
 - 系统要求：Windows 10/11 64 位
-- 用户导入的资源包会写到 exe 同目录的 `Assets/Packs`
+- 首次运行会在 exe 同目录生成 `Assets/`（贴图、音效、特效）
+- 导入的资源包写到 `Assets/Packs`，替换素材直接改 `Assets/` 里的文件即可
 """
 
 
@@ -96,11 +97,11 @@ def main():
 
     # 已上传过同名附件则跳过
     existing = {a["name"] for a in api(f"/repos/{OWNER}/{REPO}/releases/{rel['id']}/assets", token)}
-    if os.path.basename(EXE) in existing:
+    if os.path.basename(ASSET) in existing:
         print("附件已存在，跳过上传")
     else:
-        print("上传 exe（约 29MB，可能需要几十秒）…")
-        asset = upload_asset(rel["upload_url"].split("{")[0], token, EXE)
+        print("上传 zip（约 29MB，可能需要几十秒）…")
+        asset = upload_asset(rel["upload_url"].split("{")[0], token, ASSET)
         print("已上传：", asset["browser_download_url"])
 
     print("\n完成：", rel["html_url"])

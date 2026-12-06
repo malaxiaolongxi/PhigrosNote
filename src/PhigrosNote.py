@@ -149,18 +149,36 @@ def game_dir() -> str:
 
 
 def resource_path(rel: str) -> str:
-    """素材路径：打包后优先读 exe 内嵌资源，其次读 exe 同目录。
-
-    这样单独一个 exe 也能直接运行；用户导入的资源包仍写到 exe 同目录
-    （打包时排除了 Packs，内嵌目录只读）。
-    """
-    if getattr(sys, "frozen", False):
-        base = getattr(sys, "_MEIPASS", None)
-        if base:
-            candidate = os.path.join(base, rel)
-            if os.path.exists(candidate):
-                return candidate
+    """素材路径：统一读 exe 同目录（首次运行时由 ensure_assets 释放）。"""
     return os.path.join(game_dir(), rel)
+
+
+def ensure_assets():
+    """首次运行时把内置素材释放到 exe 同目录的 Assets/。
+
+    exe 只作为「素材模板」，运行后所有资源都从外部 Assets 读取，
+    方便替换贴图、音效，或导入资源包。已存在的文件不覆盖。
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return
+    src = os.path.join(base, ASSET_DIR)
+    if not os.path.isdir(src):
+        return
+    dst = os.path.join(game_dir(), ASSET_DIR)
+    try:
+        for root, _dirs, files in os.walk(src):
+            rel = os.path.relpath(root, src)
+            target_dir = dst if rel == "." else os.path.join(dst, rel)
+            os.makedirs(target_dir, exist_ok=True)
+            for name in files:
+                target = os.path.join(target_dir, name)
+                if not os.path.exists(target):
+                    shutil.copy2(os.path.join(root, name), target)
+    except OSError:
+        pass
 
 
 def active_pack_dir() -> str | None:
@@ -1363,6 +1381,7 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
 def main():
     enable_dpi_awareness()
     set_app_user_model_id()
+    ensure_assets()
     os.environ.setdefault("SDL_VIDEO_CENTERED", "1")   # 窗口居中，标题栏始终可见
     pygame.init()
     pygame.display.set_mode((WINDOW_W, WINDOW_H))
