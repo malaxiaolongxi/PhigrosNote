@@ -19,6 +19,7 @@ KEY_WIDTH = 220                 # 判定键默认显示宽度(px)，高度按原
 PHIGROS_NOTE_PX = 989           # 原版 Note 贴图宽度（noteScaleRatio 的基准）
 SAME_LINE_TOL = 12              # 同水平线判定容差(px)，以垂直中心为准
 MAX_BATCH = 10                  # 单次批量添加上限（总量不限制）
+DRAG_REPEAT_INTERVAL = 0.08     # 按住经过 Drag 的重复触发间隔(秒)
 MIN_SCALE, MAX_SCALE = 0.4, 3.0 # 缩放范围
 ASSET_DIR = "Assets"            # 游戏目录下的素材目录（外置，不打包进 exe）
 AUDIO_DIR = os.path.join(ASSET_DIR, "Audio")
@@ -1305,6 +1306,9 @@ def handle_note_click(state: dict, notes: list[NoteKey],
                 state["drag"] = (note, (mouse[0] - note.rect.x, mouse[1] - note.rect.y))
                 return True
         elif note.rect.collidepoint(mouse):
+            # Tap 只在点击时触发一次；Drag/Flick 由按住逻辑 handle_hold_notes 处理
+            if note.kind != "Tap":
+                return False
             play_sound(sounds, note.kind)
             if effects is not None:
                 spawn_hit_effect(state, mouse, effects, rng, note, assets)
@@ -1313,6 +1317,37 @@ def handle_note_click(state: dict, notes: list[NoteKey],
                 state["status"] = f"已击打并移除 {note.kind} · 当前共 {len(notes)} 个"
             return True
     return False
+
+
+def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
+                      sounds: dict | None, effects: list | None = None, rng=None,
+                      assets: dict | None = None):
+    """鼠标按住时的滑动判定。
+
+    Drag：只要按住且指针在按键上就持续触发（按 DRAG_REPEAT_INTERVAL 限频）。
+    Flick：同一次按下期间每个按键只触发一次。
+    Tap 不在此处理，必须点击才触发。
+    """
+    if state.get("edit_mode"):
+        return
+    now = time.monotonic()
+    for note in notes:
+        if not note.rect.collidepoint(mouse):
+            continue
+        if note.kind == "Drag":
+            last = state.setdefault("drag_last", {}).get(id(note), 0.0)
+            if now - last >= DRAG_REPEAT_INTERVAL:
+                state["drag_last"][id(note)] = now
+                play_sound(sounds, "Drag")
+                if effects is not None:
+                    spawn_hit_effect(state, mouse, effects, rng, note, assets)
+        elif note.kind == "Flick":
+            fired = state.setdefault("flick_fired", set())
+            if id(note) not in fired:
+                fired.add(id(note))
+                play_sound(sounds, "Flick")
+                if effects is not None:
+                    spawn_hit_effect(state, mouse, effects, rng, note, assets)
 
 
 def main():
@@ -1336,7 +1371,8 @@ def main():
              "hide_at": 0.0, "status": "0 个按键 · 悬停设置开始添加",
              "fx_color": "随机", "fx_layer": "后方", "delete_on_click": False,
              "edit_mode": False, "pack_name": active_pack_name(),
-             "drag": None, "resize": None, "cursor": None}
+             "drag": None, "resize": None, "cursor": None,
+             "mouse_down": False, "flick_fired": set(), "drag_last": {}}
     rng = random.Random()
     clock = pygame.time.Clock()
     running = True
@@ -1366,6 +1402,18 @@ def main():
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 state["drag"] = None
                 state["resize"] = None
+
+        # 按住判定：无论在哪按下，按住移动经过 Drag 持续触发、Flick 每次按下只触发一次
+        pressed = pygame.mouse.get_pressed()[0]
+        if pressed and not state.get("mouse_down"):
+            state.setdefault("flick_fired", set()).clear()
+            state.setdefault("drag_last", {}).clear()
+        state["mouse_down"] = pressed
+        if pressed:
+            handle_hold_notes(state, notes, mouse, sounds, effects, rng, assets)
+        else:
+            state.setdefault("flick_fired", set()).clear()
+            state.setdefault("drag_last", {}).clear()
 
         screen = pygame.display.get_surface()
         bounds = pygame.Rect(0, 0, *screen.get_size())

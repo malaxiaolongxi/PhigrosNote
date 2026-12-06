@@ -205,15 +205,18 @@ class TestAssets(unittest.TestCase):
             def play(self):
                 log.append(self.name)
         sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
-        notes = [app.NoteKey("Flick", pygame.Rect(500, 500, 220, 44)),
+        notes = [app.NoteKey("Tap", pygame.Rect(500, 500, 220, 22)),
                  app.NoteKey("Drag", pygame.Rect(800, 500, 220, 32))]
         state = {"edit_mode": False, "drag": None, "resize": None}
         self.assertTrue(app.handle_note_click(state, notes, (600, 510), sounds))
-        self.assertEqual(log, ["Flick"])
+        self.assertEqual(log, ["Tap"])
         self.assertIsNone(state["drag"])
         log.clear()
+        # Drag/Flick 不再由点击直接触发
+        self.assertFalse(app.handle_note_click(state, notes, (900, 510), sounds))
+        self.assertEqual(log, [])
         state["edit_mode"] = True
-        self.assertTrue(app.handle_note_click(state, notes, (600, 510), sounds))
+        self.assertTrue(app.handle_note_click(state, notes, (900, 510), sounds))
         self.assertEqual(log, [])
         self.assertIsNotNone(state["drag"])
 
@@ -360,6 +363,40 @@ class TestAssets(unittest.TestCase):
                              random.Random(1), note)
         self.assertAlmostEqual(effects[-1].scale, app.FX_SCALE * 2)
 
+    def test_36_hold_drag_repeats_flick_once(self):
+        """按住经过 Drag 持续触发，Flick 每次按下只触发一次。"""
+        import time as _t
+        log = []
+        class Recorder:
+            def __init__(self, name): self.name = name
+            def play(self): log.append(self.name)
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        notes = [app.NoteKey("Drag", pygame.Rect(500, 500, 220, 13)),
+                 app.NoteKey("Flick", pygame.Rect(800, 500, 220, 44))]
+        state = {"edit_mode": False, "flick_fired": set(), "drag_last": {}}
+        # 经过 Drag：触发一次；立刻再经过 -> 限频不重复
+        app.handle_hold_notes(state, notes, (600, 505), sounds)
+        self.assertEqual(log.count("Drag"), 1)
+        self.assertEqual(log.count("Flick"), 0)
+        app.handle_hold_notes(state, notes, (600, 505), sounds)
+        self.assertEqual(log.count("Drag"), 1)
+        # 经过 Flick：只触发一次，反复经过也不再响
+        app.handle_hold_notes(state, notes, (900, 505), sounds)
+        self.assertEqual(log.count("Flick"), 1)
+        app.handle_hold_notes(state, notes, (900, 505), sounds)
+        self.assertEqual(log.count("Flick"), 1)
+        # 冷却后仍按住 Drag -> 再次触发
+        for k in state["drag_last"]:
+            state["drag_last"][k] -= app.DRAG_REPEAT_INTERVAL + 0.01
+        app.handle_hold_notes(state, notes, (600, 505), sounds)
+        self.assertEqual(log.count("Drag"), 2)
+        # 编辑模式不触发
+        state["edit_mode"] = True
+        state["flick_fired"].clear()
+        state["drag_last"].clear()
+        app.handle_hold_notes(state, notes, (600, 505), sounds)
+        self.assertEqual(log.count("Drag"), 2)
+
     def test_29_effect_spawns_at_note_center(self):
         """特效必须在按键中心爆出，与鼠标点在按键哪个位置无关。"""
         note = app.NoteKey("Tap", pygame.Rect(500, 400, 220, 44))
@@ -408,7 +445,7 @@ class TestAssets(unittest.TestCase):
         self.assertGreater(bounds[1], bounds[0] * 1.8)
 
     def test_28_click_passes_note_scale_to_effect(self):
-        notes = [app.NoteKey("Flick", pygame.Rect(500, 500, 330, 66))]
+        notes = [app.NoteKey("Tap", pygame.Rect(500, 500, 330, 22))]
         effects = []
         app.handle_note_click({"edit_mode": False}, notes, (600, 510),
                               {}, effects, random.Random(1))
