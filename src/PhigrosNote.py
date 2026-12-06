@@ -1335,6 +1335,9 @@ def handle_note_click(state: dict, notes: list[NoteKey],
                 state["drag"] = (note, (mouse[0] - note.rect.x, mouse[1] - note.rect.y))
                 return True
         elif note.rect.collidepoint(mouse):
+            # 按下就落在 Flick 上：记为已瞄准，之后划出按键外也照样算滑动
+            if note.kind == "Flick":
+                state.setdefault("flick_armed", set()).add(id(note))
             # Tap 只在点击时触发一次；Drag/Flick 由按住逻辑 handle_hold_notes 处理
             if note.kind != "Tap":
                 return False
@@ -1354,20 +1357,29 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
     """鼠标按住时的滑动判定。
 
     Drag：只要按住且指针在按键上就持续触发（按 DRAG_REPEAT_INTERVAL 限频）。
-    Flick：同一次按下期间每个按键只触发一次。
+    Flick：本次按下期间累计位移达到 FLICK_MOVE_THRESHOLD 才触发，每个按键一次。
     Tap 不在此处理，必须点击才触发。
+
+    注意：last_mouse 必须是「上一帧」的坐标（由主循环在调用本函数之后更新），
+    否则位移恒为 0，滑动永远判不出来。位移用「本次按下累计路程」而不是单帧位移，
+    这样慢速拖动也能累积到阈值；按下时落在 Flick 上的按键会被 arm，
+    快速划出按键外也能照常触发。
     """
     if state.get("edit_mode"):
         return
     now = time.monotonic()
-    prev = state.get("last_mouse") or mouse
+    prev = state.get("last_mouse")
+    if prev is None:
+        prev = mouse
     dx, dy = mouse[0] - prev[0], mouse[1] - prev[1]
-    # 任意方向滑动都算，只要这一帧位移够大
-    moved = (dx * dx + dy * dy) ** 0.5 >= FLICK_MOVE_THRESHOLD
+    state["press_path"] = state.get("press_path", 0.0) + (dx * dx + dy * dy) ** 0.5
+    # 任意方向滑动都算：本次按下累计移动距离达到阈值即视为滑动
+    moved = state["press_path"] >= FLICK_MOVE_THRESHOLD
+    armed = state.setdefault("flick_armed", set())
     for note in notes:
-        if not note.rect.collidepoint(mouse):
-            continue
         if note.kind == "Drag":
+            if not note.rect.collidepoint(mouse):
+                continue
             last = state.setdefault("drag_last", {}).get(id(note), 0.0)
             if now - last >= DRAG_REPEAT_INTERVAL:
                 state["drag_last"][id(note)] = now
@@ -1375,6 +1387,9 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
         elif note.kind == "Flick":
+            # 指针当前在按键上，或按下时就落在这个按键上（划出去也算）
+            if not (note.rect.collidepoint(mouse) or id(note) in armed):
+                continue
             if not moved:            # 只点击不滑动 -> 不触发
                 continue
             fired = state.setdefault("flick_fired", set())
@@ -1408,13 +1423,24 @@ def main():
              "fx_color": "随机", "fx_layer": "后方", "delete_on_click": False,
              "edit_mode": False, "pack_name": active_pack_name(),
              "drag": None, "resize": None, "cursor": None,
-             "mouse_down": False, "flick_fired": set(), "drag_last": {}}
+             "mouse_down": False, "flick_fired": set(), "flick_armed": set(),
+             "press_path": 0.0, "drag_last": {}}
     rng = random.Random()
     clock = pygame.time.Clock()
     running = True
     while running:
         mouse = pygame.mouse.get_pos()
         now = time.monotonic()
+        # 按下/松开的状态转移必须在处理事件之前完成：
+        # 否则 MOUSEBUTTONDOWN 里为 Flick 做的 arm 会被这次重置清掉。
+        pressed = pygame.mouse.get_pressed()[0]
+        if pressed != state.get("mouse_down"):
+            state["flick_fired"] = set()
+            state["flick_armed"] = set()
+            state["drag_last"] = {}
+            state["press_path"] = 0.0
+            state["last_mouse"] = mouse
+        state["mouse_down"] = pressed
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -1439,18 +1465,11 @@ def main():
                 state["drag"] = None
                 state["resize"] = None
 
-        # 按住判定：无论在哪按下，按住移动经过 Drag 持续触发、Flick 每次按下只触发一次
-        pressed = pygame.mouse.get_pressed()[0]
-        if pressed and not state.get("mouse_down"):
-            state.setdefault("flick_fired", set()).clear()
-            state.setdefault("drag_last", {}).clear()
-        state["mouse_down"] = pressed
-        state["last_mouse"] = mouse
+        # 按住判定：无论在哪按下，按住移动经过 Drag 持续触发、Flick 滑动触发（每次按下一次）
         if pressed:
             handle_hold_notes(state, notes, mouse, sounds, effects, rng, assets)
-        else:
-            state.setdefault("flick_fired", set()).clear()
-            state.setdefault("drag_last", {}).clear()
+        # 必须在判定之后更新，否则位移恒为 0，Flick 永远判不出滑动
+        state["last_mouse"] = mouse
 
         screen = pygame.display.get_surface()
         bounds = pygame.Rect(0, 0, *screen.get_size())

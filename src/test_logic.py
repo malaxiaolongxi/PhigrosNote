@@ -403,6 +403,38 @@ class TestAssets(unittest.TestCase):
         app.handle_hold_notes(state, notes, (600, 505), sounds)
         self.assertEqual(log.count("Drag"), 2)
 
+    def test_37_flick_fires_on_press_and_slide(self):
+        """真实时序回归：按下后滑动必须触发 Flick（曾经因 last_mouse 提前更新而永远不触发）。"""
+        log = []
+        class Recorder:
+            def __init__(self, name): self.name = name
+            def play(self): log.append(self.name)
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        note = app.NoteKey("Flick", pygame.Rect(800, 500, 220, 44))
+        notes = [note]
+        state = {"edit_mode": False, "flick_fired": set(), "flick_armed": set(),
+                 "drag_last": {}, "press_path": 0.0, "last_mouse": (900, 520)}
+        # 按下时就落在 Flick 上 -> arm
+        app.handle_note_click(state, notes, (900, 520), sounds)
+        self.assertIn(id(note), state["flick_armed"])
+        # 原地按住不动（单帧位移 0）-> 不触发
+        app.handle_hold_notes(state, notes, (900, 520), sounds)
+        self.assertEqual(log.count("Flick"), 0)
+        # 慢速小步移动：单帧都不足 5px，但累计超过阈值 -> 触发一次
+        for x in (901, 902, 903, 904, 905, 906):
+            app.handle_hold_notes(state, notes, (x, 520), sounds)
+            state["last_mouse"] = (x, 520)
+        self.assertEqual(log.count("Flick"), 1)
+        # 同一次按下继续滑动 -> 不重复触发
+        app.handle_hold_notes(state, notes, (960, 520), sounds)
+        state["last_mouse"] = (960, 520)
+        self.assertEqual(log.count("Flick"), 1)
+        # 快速划出按键外（armed）也照样触发
+        state.update({"flick_fired": set(), "flick_armed": {id(note)},
+                      "press_path": 0.0, "last_mouse": (900, 520)})
+        app.handle_hold_notes(state, notes, (1250, 560), sounds)
+        self.assertEqual(log.count("Flick"), 2)
+
     def test_29_effect_spawns_at_note_center(self):
         """特效必须在按键中心爆出，与鼠标点在按键哪个位置无关。"""
         note = app.NoteKey("Tap", pygame.Rect(500, 400, 220, 44))
