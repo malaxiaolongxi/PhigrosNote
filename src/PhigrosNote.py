@@ -1209,7 +1209,7 @@ def handle_add_click(state: dict, mouse: tuple[int, int], notes: list,
         state["panel"] = None
         state["pinned"] = False
         state["hide_at"] = 0
-        play_sound(sounds, "exit")
+        play_sound(sounds, "back")
         return True
     return False
 
@@ -1271,7 +1271,7 @@ def handle_settings_panel_click(state: dict, mouse: tuple[int, int],
         state["panel"] = None
         state["pinned"] = False
         state["hide_at"] = 0
-        play_sound(sounds, "exit")
+        play_sound(sounds, "back")
         return True
     return False
 

@@ -184,13 +184,13 @@ class TestAssets(unittest.TestCase):
         # 添加面板：类型/加号/分布/减号 -> click；添加 -> click；清空 -> back；关闭 -> exit
         for name in ("tap", "plus", "same", "minus", "add", "clear", "close"):
             click(name)
-        self.assertEqual(log, ["click", "click", "click", "click", "click", "back", "exit"])
+        self.assertEqual(log, ["click", "click", "click", "click", "click", "back", "back"])
         # 设置面板
         log.clear()
         state["panel_name"] = "settings"
         for name in ("fx_blue", "fx_back", "del_on", "edit", "edit", "close"):
             click(name)
-        self.assertEqual(log, ["click", "click", "click", "click", "back", "exit"])
+        self.assertEqual(log, ["click", "click", "click", "click", "back", "back"])
         # 顶部按钮：始终进入音效（退出只由 × 触发）
         log.clear()
         app.handle_top_button(state, "settings", sounds)
