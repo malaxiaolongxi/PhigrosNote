@@ -36,3 +36,6 @@ src/_rel_test/
 
 # 构建缓存目录（build_v018 / dist_v018 等）
 build_*/
+
+# 运行期背景配置（含本机图片路径）
+Assets/bg_config.json

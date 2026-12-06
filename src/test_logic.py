@@ -2,6 +2,7 @@
 import os
 import random
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -429,11 +430,49 @@ class TestAssets(unittest.TestCase):
         app.handle_hold_notes(state, notes, (960, 520), sounds)
         state["last_mouse"] = (960, 520)
         self.assertEqual(log.count("Flick"), 1)
-        # 快速划出按键外（armed）也照样触发
-        state.update({"flick_fired": set(), "flick_armed": {id(note)},
-                      "press_path": 0.0, "last_mouse": (900, 520)})
-        app.handle_hold_notes(state, notes, (1250, 560), sounds)
+        # 一次按下可以多次滑动：停顿超过 FLICK_RESET_PAUSE 后继续滑动 -> 再次触发
+        state["flick_seg"][id(note)]["t"] -= app.FLICK_RESET_PAUSE + 0.01
+        app.handle_hold_notes(state, notes, (960, 520), sounds)   # 停住 -> 结算这一次滑动
+        state["last_mouse"] = (960, 520)
+        app.handle_hold_notes(state, notes, (966, 520), sounds)
         self.assertEqual(log.count("Flick"), 2)
+        # 反向划动也算新的一次滑动，无需重新按下
+        state["last_mouse"] = (966, 520)
+        app.handle_hold_notes(state, notes, (906, 520), sounds)
+        self.assertEqual(log.count("Flick"), 3)
+
+    def test_38_background_fit_and_config(self):
+        """背景：六种适应模式都产出窗口尺寸；配置可存可读。"""
+        img = pygame.Surface((400, 100))
+        img.fill((10, 120, 200))
+        size = (1440, 810)
+        for mode in app.BG_FIT_MODES:
+            out = app.fit_background(img, size, mode)
+            self.assertEqual(out.get_size(), size, mode)
+        # 填充：上下应被真正填满（不是黑边）
+        cover = app.fit_background(img, size, "填充")
+        self.assertNotEqual(cover.get_at((720, 5))[:3], app.BG_COLOR)
+        # 适应：上下留黑边
+        contain = app.fit_background(img, size, "适应")
+        self.assertEqual(contain.get_at((720, 5))[:3], app.BG_COLOR)
+        # 拉伸：把 4:1 的图压满全屏
+        stretch = app.fit_background(img, size, "拉伸")
+        self.assertEqual(stretch.get_at((720, 800))[:3], (10, 120, 200))
+        # 配置读写
+        tmp = os.path.join(tempfile.gettempdir(), "pn_bg_test.json")
+        old = app.BG_CONFIG_PATH
+        app.BG_CONFIG_PATH = tmp
+        try:
+            cfg = app.default_bg_config()
+            cfg.update({"fit": "平铺", "mask": [1, 2, 3], "blur": 6, "opacity": 128})
+            app.save_bg_config(cfg)
+            back = app.load_bg_config()
+            self.assertEqual((back["fit"], back["mask"], back["blur"], back["opacity"]),
+                             ("平铺", [1, 2, 3], 6, 128))
+        finally:
+            app.BG_CONFIG_PATH = old
+            if os.path.isfile(tmp):
+                os.remove(tmp)
 
     def test_29_effect_spawns_at_note_center(self):
         """特效必须在按键中心爆出，与鼠标点在按键哪个位置无关。"""

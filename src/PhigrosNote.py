@@ -1,6 +1,7 @@
 """PhigrosNote - 判定键布局与双押提示小工具 (pygame)"""
 from __future__ import annotations
 
+import json
 import math
 import os
 import random
@@ -21,6 +22,8 @@ SAME_LINE_TOL = 12              # 同水平线判定容差(px)，以垂直中心
 MAX_BATCH = 10                  # 单次批量添加上限（总量不限制）
 DRAG_REPEAT_INTERVAL = 0.08     # 按住经过 Drag 的重复触发间隔(秒)
 FLICK_MOVE_THRESHOLD = 5        # Flick 判定为「滑动」的最小位移(px)，纯点击不触发
+FLICK_RESET_PAUSE = 0.12        # 一次滑动结束后停顿多久算「新的一次滑动」(秒)
+FLICK_TURN_DOT = -0.5           # 方向反转阈值：夹角 >120° 视为新的一次滑动
 MIN_SCALE, MAX_SCALE = 0.4, 3.0 # 缩放范围
 ASSET_DIR = "Assets"            # 游戏目录下的素材目录（外置，不打包进 exe）
 AUDIO_DIR = os.path.join(ASSET_DIR, "Audio")
@@ -28,6 +31,7 @@ PANEL_X, PANEL_Y = 20, 62
 PANEL_W, PANEL_H = 310, 580
 SETTINGS_BTN = pygame.Rect(20, 16, 90, 34)
 ADD_BTN = pygame.Rect(120, 16, 90, 34)
+BG_BTN = pygame.Rect(220, 16, 90, 34)
 PLAY_AREA = pygame.Rect(340, 90, WINDOW_W - 360, WINDOW_H - 130)
 KINDS = ("Tap", "Drag", "Flick")
 FILES = {
@@ -75,7 +79,41 @@ SETTINGS_BTNS = {
 }
 # 合并字典，保持旧调用/测试兼容
 PANEL_BTNS = {**ADD_BTNS, **SETTINGS_BTNS}
-PANEL_HEIGHTS = {"add": 270, "settings": 400}
+
+# ---------- 背景面板 ----------
+BG_FIT_MODES = ("填充", "适应", "拉伸", "平铺", "居中", "跨区")
+BG_MASK_PRESETS = (
+    ("无", None), ("黑", (0, 0, 0)), ("白", (255, 255, 255)),
+    ("红", (200, 45, 45)), ("黄", (232, 200, 60)), ("绿", (60, 170, 110)),
+    ("青", (60, 170, 190)), ("蓝", (55, 90, 200)), ("紫", (130, 80, 190)),
+)
+BG_CONFIG_PATH = os.path.join(ASSET_DIR, "bg_config.json")
+BG_BTNS = {
+    "bg_pick":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 50,  194, 34),
+    "bg_clear": pygame.Rect(PANEL_X + 216, PANEL_Y + 50,  78, 34),
+    "bg_close": pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
+    "hex_field":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 240, 150, 28),
+    "hex_apply":  pygame.Rect(PANEL_X + 172, PANEL_Y + 240, 66, 28),
+    "hex_none":   pygame.Rect(PANEL_X + 244, PANEL_Y + 240, 50, 28),
+}
+for _i, _m in enumerate(BG_FIT_MODES):
+    BG_BTNS[f"fit_{_i}"] = pygame.Rect(PANEL_X + 16 + (_i % 3) * 96,
+                                       PANEL_Y + 110 + (_i // 3) * 36, 90, 32)
+for _i, (_label, _rgb) in enumerate(BG_MASK_PRESETS):
+    BG_BTNS[f"mask_{_i}"] = pygame.Rect(PANEL_X + 16 + _i * 32, PANEL_Y + 202, 30, 28)
+
+# 数值改用滑块：key -> (轨道矩形, 最小值, 最大值)
+BG_SLIDERS = {
+    "mask_alpha": (pygame.Rect(PANEL_X + 16, PANEL_Y + 296, 278, 14), 0, 255),
+    "blur":       (pygame.Rect(PANEL_X + 16, PANEL_Y + 342, 278, 14), 0, 24),
+    "opacity":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 388, 278, 14), 0, 255),
+}
+BG_SLIDER_LABELS = {"mask_alpha": "蒙版不透明度", "blur": "毛玻璃强度",
+                    "opacity": "背景不透明度"}
+BG_SLIDER_UNITS = {"mask_alpha": "", "blur": " px", "opacity": ""}
+PANEL_BTNS.update(BG_BTNS)
+
+PANEL_HEIGHTS = {"add": 270, "settings": 400, "bg": 450}
 
 
 def enable_dpi_awareness():
@@ -339,6 +377,206 @@ def _choose_zip_native(title: str) -> str:
     ofn.lpstrDefExt = "zip"
     ok = ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
     return buf.value if ok else ""
+
+
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif")
+
+
+def _choose_image_native(title: str = "选择背景图片") -> str:
+    """Windows 原生打开文件框，只列图片格式。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", wintypes.HINSTANCE),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", wintypes.LPWSTR),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", wintypes.LPARAM),
+            ("lpfnHook", wintypes.LPVOID),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", wintypes.LPVOID),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    buf = ctypes.create_unicode_buffer(1024)
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.hwndOwner = _dialog_owner()
+    ofn.lpstrFilter = ("图片 (*.png;*.jpg;*.jpeg;*.bmp;*.webp)\0"
+                       "*.png;*.jpg;*.jpeg;*.bmp;*.webp\0\0")
+    ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrTitle = title
+    ofn.Flags = 0x00000008 | 0x00000004 | 0x00080000 | 0x00001000
+    ofn.lpstrDefExt = "png"
+    ok = ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
+    return buf.value if ok else ""
+
+
+# ---------- 自定义背景：适应模式 / 蒙版 / 毛玻璃 / 透明度 ----------
+def default_bg_config() -> dict:
+    """背景配置默认值：无图片、填充、无蒙版、无毛玻璃、完全不透明。"""
+    return {"path": "", "fit": "填充", "mask": None, "mask_alpha": 110,
+            "blur": 0, "opacity": 255}
+
+
+def load_bg_config() -> dict:
+    cfg = default_bg_config()
+    try:
+        with open(BG_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            cfg.update({k: data[k] for k in cfg if k in data})
+        if cfg.get("fit") not in BG_FIT_MODES:
+            cfg["fit"] = "填充"
+        if cfg.get("path") and not os.path.isfile(cfg["path"]):
+            cfg["path"] = ""          # 图片被移动/删除时静默回退
+        m = cfg.get("mask")
+        if not (isinstance(m, list) and len(m) == 3):
+            cfg["mask"] = None
+        else:
+            cfg["mask"] = [int(v) & 255 for v in m]
+    except Exception:
+        pass
+    return cfg
+
+
+def save_bg_config(cfg: dict):
+    try:
+        os.makedirs(ASSET_DIR, exist_ok=True)
+        with open(BG_CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+
+
+def _fit_cover(img, size):
+    """填充：等比放大到铺满，超出部分居中裁掉。"""
+    sw, sh = size
+    iw, ih = img.get_size()
+    scale = max(sw / iw, sh / ih)
+    scaled = pygame.transform.smoothscale(img, (max(1, round(iw * scale)),
+                                                max(1, round(ih * scale))))
+    out = pygame.Surface(size).convert()
+    out.blit(scaled, ((sw - scaled.get_width()) // 2, (sh - scaled.get_height()) // 2))
+    return out
+
+
+def _fit_contain(img, size):
+    """适应：等比缩到完整可见，留黑边。"""
+    sw, sh = size
+    iw, ih = img.get_size()
+    scale = min(sw / iw, sh / ih)
+    scaled = pygame.transform.smoothscale(img, (max(1, round(iw * scale)),
+                                                max(1, round(ih * scale))))
+    out = pygame.Surface(size).convert()
+    out.fill(BG_COLOR)
+    out.blit(scaled, ((sw - scaled.get_width()) // 2, (sh - scaled.get_height()) // 2))
+    return out
+
+
+def _fit_tile(img, size, centered: bool):
+    """平铺：按原始尺寸重复；centered=True 时图样从中心起算（跨区）。"""
+    sw, sh = size
+    out = pygame.Surface(size).convert()
+    out.fill(BG_COLOR)
+    iw, ih = img.get_size()
+    ox = (sw - iw) // 2 % iw if centered else 0
+    oy = (sh - ih) // 2 % ih if centered else 0
+    y = oy - ih
+    while y < sh:
+        x = ox - iw
+        while x < sw:
+            out.blit(img, (x, y))
+            x += iw
+        y += ih
+    return out
+
+
+def fit_background(img, size, fit: str):
+    """按适应模式把图片铺到窗口尺寸，返回不透明 Surface。"""
+    sw, sh = size
+    if fit == "拉伸":
+        return pygame.transform.smoothscale(img, (max(1, sw), max(1, sh)))
+    if fit == "填充":
+        return _fit_cover(img, size)
+    if fit == "适应":
+        return _fit_contain(img, size)
+    if fit == "平铺":
+        return _fit_tile(img, size, centered=False)
+    if fit == "跨区":
+        return _fit_tile(img, size, centered=True)
+    # 居中：原始尺寸，不缩放
+    out = pygame.Surface(size).convert()
+    out.fill(BG_COLOR)
+    out.blit(img, ((sw - img.get_width()) // 2, (sh - img.get_height()) // 2))
+    return out
+
+
+def blur_surface(surf, strength: int):
+    """毛玻璃：先降采样再放大，得到廉价的高斯感模糊。"""
+    if strength <= 0:
+        return surf
+    factor = 1 + int(strength)
+    small = pygame.transform.smoothscale(
+        surf, (max(1, surf.get_width() // factor), max(1, surf.get_height() // factor)))
+    return pygame.transform.smoothscale(small, surf.get_size())
+
+
+_BG_CACHE: dict = {"key": None, "surf": None}
+
+
+def background_surface(cfg: dict, size, cache: dict | None = None):
+    """按配置生成背景图（不含蒙版与整体透明度），带缓存避免每帧重算。"""
+    cache = _BG_CACHE if cache is None else cache
+    path = cfg.get("path") or ""
+    if not path:
+        return None
+    key = (path, cfg.get("fit"), int(cfg.get("blur", 0)), tuple(size))
+    if cache.get("key") == key and cache.get("surf") is not None:
+        return cache["surf"]
+    try:
+        img = pygame.image.load(path)
+        img = img.convert() if pygame.display.get_surface() else img
+    except Exception:
+        return None
+    surf = fit_background(img, size, cfg.get("fit", "填充"))
+    surf = blur_surface(surf, int(cfg.get("blur", 0)))
+    cache["key"], cache["surf"] = key, surf
+    return surf
+
+
+def draw_background(screen, state: dict, cache: dict | None = None):
+    """绘制背景：图片层（可调不透明度）→ 颜色蒙版层。"""
+    screen.fill(BG_COLOR)
+    cfg = state.get("bg") or default_bg_config()
+    surf = background_surface(cfg, screen.get_size(), cache)
+    if surf is not None:
+        surf.set_alpha(max(0, min(255, int(cfg.get("opacity", 255)))))
+        screen.blit(surf, (0, 0))
+        surf.set_alpha(255)
+    mask = cfg.get("mask")
+    if mask:
+        alpha = max(0, min(255, int(cfg.get("mask_alpha", 110))))
+        overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+        overlay.fill((int(mask[0]), int(mask[1]), int(mask[2]), alpha))
+        screen.blit(overlay, (0, 0))
 
 
 def choose_resource_pack_path() -> str:
@@ -897,6 +1135,8 @@ def visible_panel(state: dict, mouse: tuple[int, int], now: float) -> str | None
         return "settings"
     if ADD_BTN.collidepoint(mouse):
         return "add"
+    if BG_BTN.collidepoint(mouse):
+        return "bg"
     if now < state.get("hide_at", 0):
         return state.get("hover_panel") or "settings"
     return None
@@ -1083,7 +1323,7 @@ def draw_marquee_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
 def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
                fonts: dict, state: dict, mouse: tuple[int, int], panel_visible: bool,
                effects: list | None = None, fx_frames: dict | None = None):
-    screen.fill(BG_COLOR)
+    draw_background(screen, state)
     fx_behind = state.get("fx_layer", "后方") == "后方"
     if fx_behind and effects and fx_frames:
         draw_effects(screen, effects, fx_frames, pygame.time.get_ticks())
@@ -1094,6 +1334,7 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
 
     draw_button(screen, SETTINGS_BTN, "设置", fonts["label"], hover=SETTINGS_BTN.collidepoint(mouse))
     draw_button(screen, ADD_BTN, "添加", fonts["label"], hover=ADD_BTN.collidepoint(mouse))
+    draw_button(screen, BG_BTN, "背景", fonts["label"], hover=BG_BTN.collidepoint(mouse))
     picker = state.get("picker")
     if picker:
         draw_pack_picker(screen, fonts, picker, mouse)
@@ -1105,6 +1346,8 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
         name = "settings"
     if name == "add":
         draw_add_panel(screen, fonts, state, mouse)
+    elif name == "bg":
+        draw_bg_panel(screen, fonts, state, mouse)
     else:
         draw_settings_panel(screen, fonts, state, mouse)
 
@@ -1187,6 +1430,219 @@ def draw_settings_panel(screen, fonts, state, mouse):
     screen.blit(tip, (PANEL_X + 16, PANEL_Y + 368))
 
 
+def format_hex(mask) -> str:
+    """蒙版颜色 -> '#RRGGBB'；无蒙版返回空串。"""
+    if not mask:
+        return ""
+    return "#{:02X}{:02X}{:02X}".format(*[int(v) & 255 for v in mask])
+
+
+def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
+    """把输入框里的 6 位色号应用为蒙版颜色；格式不对只提示不改动。"""
+    raw = (state.get("hex_edit") or "").strip().lstrip("#")
+    if len(raw) == 6:
+        try:
+            rgb = [int(raw[i:i + 2], 16) for i in (0, 2, 4)]
+        except ValueError:
+            rgb = None
+        if rgb is not None:
+            cfg["mask"] = rgb
+            state["hex_edit"] = None
+            state["status"] = f"蒙版色号：{format_hex(rgb)}"
+            save_bg_config(cfg)
+            play_sound(sounds, "click")
+            return True
+    state["status"] = "色号格式错误，需要 6 位十六进制，如 1E90FF"
+    play_sound(sounds, "back")
+    return False
+
+
+def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) -> bool:
+    """色号输入框的键盘处理：0-9/a-f 追加、退格删除、回车应用、Esc 取消。"""
+    if state.get("hex_edit") is None:
+        return False
+    if event.type != pygame.KEYDOWN:
+        return False
+    if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+        apply_hex_mask(state, cfg, sounds)
+        return True
+    if event.key == pygame.K_ESCAPE:
+        state["hex_edit"] = None
+        state["status"] = "已取消色号输入"
+        play_sound(sounds, "back")
+        return True
+    if event.key == pygame.K_BACKSPACE:
+        state["hex_edit"] = state["hex_edit"][:-1]
+        return True
+    ch = (event.unicode or "").strip()
+    if len(ch) == 1 and ch in "0123456789abcdefABCDEF" and len(state["hex_edit"]) < 6:
+        state["hex_edit"] += ch.upper()
+        return True
+    return True          # 编辑期间吞掉其他按键，避免触发全局快捷键
+
+
+def bg_slider_value(key: str, x: int) -> int:
+    """把鼠标横坐标换算成滑块数值（自动夹在范围内）。"""
+    rect, lo, hi = BG_SLIDERS[key]
+    t = (x - rect.x) / max(1, rect.w)
+    return int(round(lo + max(0.0, min(1.0, t)) * (hi - lo)))
+
+
+def draw_slider(screen, fonts, key: str, value: int, mouse):
+    """画一条滑块：标签在左、数值在右、轨道在下。"""
+    rect, lo, hi = BG_SLIDERS[key]
+    label = fonts["small"].render(BG_SLIDER_LABELS[key], True, (205, 205, 205))
+    screen.blit(label, (rect.x, rect.y - 22))
+    val = fonts["small"].render(f"{int(value)}{BG_SLIDER_UNITS[key]}", True, (235, 235, 235))
+    screen.blit(val, (rect.right - val.get_width(), rect.y - 22))
+    hover = rect.inflate(0, 22).collidepoint(mouse)
+    pygame.draw.rect(screen, (58, 58, 58), pygame.Rect(rect.x, rect.y + 4, rect.w, 6),
+                     border_radius=3)
+    t = (int(value) - lo) / max(1, hi - lo)
+    fill_w = int(rect.w * t)
+    if fill_w > 0:
+        pygame.draw.rect(screen, (90, 170, 220), pygame.Rect(rect.x, rect.y + 4, fill_w, 6),
+                         border_radius=3)
+    knob_x = rect.x + fill_w
+    radius = 8 if hover else 7
+    pygame.draw.circle(screen, (245, 245, 245), (knob_x, rect.y + 7), radius)
+    pygame.draw.circle(screen, (40, 40, 40), (knob_x, rect.y + 7), radius, 2)
+
+
+def draw_bg_panel(screen, fonts, state, mouse):
+    """背景浮窗：选择图片、适应模式、颜色蒙版（色号）、三个数值滑块。"""
+    cfg = state.setdefault("bg", default_bg_config())
+    panel = get_panel_rect("bg")
+    pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
+    pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
+    title = fonts["title"].render("背景", True, (255, 255, 255))
+    screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
+    draw_button(screen, BG_BTNS["bg_close"], "×", fonts["small"],
+                hover=BG_BTNS["bg_close"].collidepoint(mouse))
+
+    name = os.path.basename(cfg.get("path") or "") or "未选择图片"
+    draw_marquee_button(screen, BG_BTNS["bg_pick"], f"选择图片 [{name}]",
+                        fonts["small"], hover=BG_BTNS["bg_pick"].collidepoint(mouse))
+    draw_button(screen, BG_BTNS["bg_clear"], "清除", fonts["small"],
+                hover=BG_BTNS["bg_clear"].collidepoint(mouse))
+
+    screen.blit(fonts["small"].render("适应模式", True, (205, 205, 205)),
+                (PANEL_X + 16, PANEL_Y + 92))
+    for i, mode in enumerate(BG_FIT_MODES):
+        draw_button(screen, BG_BTNS[f"fit_{i}"], mode, fonts["label"],
+                    selected=cfg.get("fit", "填充") == mode,
+                    hover=BG_BTNS[f"fit_{i}"].collidepoint(mouse))
+
+    screen.blit(fonts["small"].render("蒙版颜色（色号 6 位十六进制）", True, (205, 205, 205)),
+                (PANEL_X + 16, PANEL_Y + 182))
+    for i, (label, rgb) in enumerate(BG_MASK_PRESETS):
+        btn = BG_BTNS[f"mask_{i}"]
+        active = (cfg.get("mask") is None) if rgb is None else (
+            list(rgb) == [int(v) for v in (cfg.get("mask") or [])])
+        pygame.draw.rect(screen, rgb if rgb else (30, 30, 30), btn, border_radius=5)
+        pygame.draw.rect(screen, (255, 255, 255) if active else (90, 90, 90),
+                         btn, 2 if active else 1, border_radius=5)
+        if rgb is None:
+            t = fonts["small"].render("无", True, (230, 230, 230))
+            screen.blit(t, t.get_rect(center=btn.center))
+
+    hex_text = state.get("hex_edit")
+    color_hex = format_hex(cfg.get("mask"))
+    shown = "#" + (hex_text if hex_text is not None else color_hex.lstrip("#"))
+    field = BG_BTNS["hex_field"]
+    pygame.draw.rect(screen, (30, 30, 30), field, border_radius=5)
+    pygame.draw.rect(screen, (120, 200, 255) if hex_text is not None else (90, 90, 90),
+                     field, 2 if hex_text is not None else 1, border_radius=5)
+    t = fonts["label"].render(shown or "#------", True, (235, 235, 235))
+    screen.blit(t, (field.x + 8, field.y + 5))
+    if hex_text is not None and (pygame.time.get_ticks() // 500) % 2 == 0:
+        caret_x = field.x + 8 + t.get_width() + 1
+        pygame.draw.line(screen, (255, 255, 255), (caret_x, field.y + 6),
+                         (caret_x, field.y + field.height - 6), 1)
+    draw_button(screen, BG_BTNS["hex_apply"], "应用", fonts["small"],
+                hover=BG_BTNS["hex_apply"].collidepoint(mouse))
+    draw_button(screen, BG_BTNS["hex_none"], "无色", fonts["small"],
+                hover=BG_BTNS["hex_none"].collidepoint(mouse))
+
+    for key in ("mask_alpha", "blur", "opacity"):
+        draw_slider(screen, fonts, key, int(cfg.get(key, 0)), mouse)
+
+    status = fonts["small"].render(state.get("status", ""), True, (150, 220, 180))
+    screen.blit(status, (PANEL_X + 16, PANEL_Y + 416))
+
+
+def handle_bg_click(state: dict, mouse: tuple[int, int],
+                    sounds: dict | None = None) -> bool:
+    """背景浮窗点击：点滑块开始拖动，其余改动立即写盘。"""
+    cfg = state.setdefault("bg", default_bg_config())
+
+    def commit(status: str, sound: str = "click"):
+        state["status"] = status
+        save_bg_config(cfg)
+        play_sound(sounds, sound)
+
+    for key, (rect, lo, hi) in BG_SLIDERS.items():
+        if rect.inflate(0, 24).collidepoint(mouse):
+            state["bg_slider"] = key
+            cfg[key] = bg_slider_value(key, mouse[0])
+            state["status"] = f"{BG_SLIDER_LABELS[key]}：{cfg[key]}"
+            play_sound(sounds, "click")
+            return True
+    if BG_BTNS["bg_pick"].collidepoint(mouse):
+        path = _choose_image_native()
+        if path:
+            try:
+                probe = pygame.image.load(path)
+                cfg["path"] = path
+                cfg["fit"] = cfg.get("fit") or "填充"
+                commit(f"背景已设置：{os.path.basename(path)}"
+                       f"（{probe.get_width()}×{probe.get_height()}）")
+            except Exception:
+                state["status"] = "该文件无法作为图片读取"
+                play_sound(sounds, "back")
+        else:
+            state["status"] = "已取消选择图片"
+            play_sound(sounds, "back")
+        return True
+    if BG_BTNS["bg_clear"].collidepoint(mouse):
+        cfg["path"] = ""
+        commit("已清除背景图片", "back")
+        return True
+    for i, mode in enumerate(BG_FIT_MODES):
+        if BG_BTNS[f"fit_{i}"].collidepoint(mouse):
+            cfg["fit"] = mode
+            commit(f"适应模式：{mode}")
+            return True
+    for i, (label, rgb) in enumerate(BG_MASK_PRESETS):
+        if BG_BTNS[f"mask_{i}"].collidepoint(mouse):
+            cfg["mask"] = None if rgb is None else list(rgb)
+            state["hex_edit"] = None
+            commit("蒙版：无" if rgb is None else f"蒙版：{label}")
+            return True
+    if BG_BTNS["hex_field"].collidepoint(mouse):
+        state["hex_edit"] = (format_hex(cfg.get("mask")) or "000000").lstrip("#")[:6]
+        state["status"] = "输入 6 位色号，回车应用"
+        play_sound(sounds, "click")
+        return True
+    if BG_BTNS["hex_apply"].collidepoint(mouse):
+        apply_hex_mask(state, cfg, sounds)
+        return True
+    if BG_BTNS["hex_none"].collidepoint(mouse):
+        cfg["mask"] = None
+        state["hex_edit"] = None
+        commit("蒙版：无")
+        return True
+    if BG_BTNS["bg_close"].collidepoint(mouse):
+        state["hex_edit"] = None
+        state["bg_slider"] = None
+        state["panel"] = None
+        state["pinned"] = False
+        state["hide_at"] = 0
+        play_sound(sounds, "back")
+        return True
+    return False
+
+
 def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
                        assets: dict, rng: random.Random,
                        sounds: dict | None = None, resources: dict | None = None) -> bool:
@@ -1194,6 +1650,8 @@ def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
     name = state.get("panel_name") or state.get("panel") or "settings"
     if name == "add":
         return handle_add_click(state, mouse, notes, assets, rng, sounds)
+    if name == "bg":
+        return handle_bg_click(state, mouse, sounds)
     return handle_settings_panel_click(state, mouse, sounds, resources)
 
 
@@ -1315,6 +1773,7 @@ def handle_top_button(state: dict, name: str, sounds: dict | None):
     state["pinned"] = True
     state["hover_panel"] = name
     state["panel_name"] = name
+    state["hex_edit"] = None
     play_sound(sounds, "enter")
 
 
@@ -1357,12 +1816,13 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
     """鼠标按住时的滑动判定。
 
     Drag：只要按住且指针在按键上就持续触发（按 DRAG_REPEAT_INTERVAL 限频）。
-    Flick：本次按下期间累计位移达到 FLICK_MOVE_THRESHOLD 才触发，每个按键一次。
+    Flick：一次按下可以滑动多次——每完成一次滑动（累计路程 ≥ 阈值）触发一次；
+           停住 FLICK_RESET_PAUSE 或反向划动视为新的一次滑动，无需重新按下。
     Tap 不在此处理，必须点击才触发。
 
     注意：last_mouse 必须是「上一帧」的坐标（由主循环在调用本函数之后更新），
-    否则位移恒为 0，滑动永远判不出来。位移用「本次按下累计路程」而不是单帧位移，
-    这样慢速拖动也能累积到阈值；按下时落在 Flick 上的按键会被 arm，
+    否则位移恒为 0，滑动永远判不出来。位移按「累计路程」而不是单帧位移，
+    慢速拖动也能累积到阈值；按下时落在 Flick 上的按键会被 arm，
     快速划出按键外也能照常触发。
     """
     if state.get("edit_mode"):
@@ -1372,10 +1832,10 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
     if prev is None:
         prev = mouse
     dx, dy = mouse[0] - prev[0], mouse[1] - prev[1]
-    state["press_path"] = state.get("press_path", 0.0) + (dx * dx + dy * dy) ** 0.5
-    # 任意方向滑动都算：本次按下累计移动距离达到阈值即视为滑动
-    moved = state["press_path"] >= FLICK_MOVE_THRESHOLD
+    dist = (dx * dx + dy * dy) ** 0.5
+    state["press_path"] = state.get("press_path", 0.0) + dist
     armed = state.setdefault("flick_armed", set())
+    segs = state.setdefault("flick_seg", {})
     for note in notes:
         if note.kind == "Drag":
             if not note.rect.collidepoint(mouse):
@@ -1390,11 +1850,23 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
             # 指针当前在按键上，或按下时就落在这个按键上（划出去也算）
             if not (note.rect.collidepoint(mouse) or id(note) in armed):
                 continue
-            if not moved:            # 只点击不滑动 -> 不触发
+            seg = segs.setdefault(id(note), {"path": 0.0, "dx": 0.0, "dy": 0.0,
+                                             "t": now, "fired": False})
+            if dist <= 0.01:
+                # 指针停住：停顿够久就结算，下一次滑动重新计数
+                if now - seg["t"] >= FLICK_RESET_PAUSE:
+                    seg["path"], seg["fired"] = 0.0, False
                 continue
-            fired = state.setdefault("flick_fired", set())
-            if id(note) not in fired:
-                fired.add(id(note))
+            if seg["fired"]:
+                # 反向划动视为新的一次滑动（夹角 >120°）
+                plen = (seg["dx"] ** 2 + seg["dy"] ** 2) ** 0.5
+                if plen > 0 and (seg["dx"] * dx + seg["dy"] * dy) / (plen * dist) <= FLICK_TURN_DOT:
+                    seg["path"], seg["fired"] = 0.0, False
+            seg["path"] += dist
+            seg["dx"], seg["dy"], seg["t"] = dx, dy, now
+            if seg["path"] >= FLICK_MOVE_THRESHOLD and not seg["fired"]:
+                seg["fired"] = True
+                state.setdefault("flick_fired", set()).add(id(note))
                 play_sound(sounds, "Flick")
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
@@ -1424,7 +1896,8 @@ def main():
              "edit_mode": False, "pack_name": active_pack_name(),
              "drag": None, "resize": None, "cursor": None,
              "mouse_down": False, "flick_fired": set(), "flick_armed": set(),
-             "press_path": 0.0, "drag_last": {}}
+             "press_path": 0.0, "drag_last": {}, "flick_seg": {},
+             "bg": load_bg_config()}
     rng = random.Random()
     clock = pygame.time.Clock()
     running = True
@@ -1439,6 +1912,7 @@ def main():
             state["flick_armed"] = set()
             state["drag_last"] = {}
             state["press_path"] = 0.0
+            state["flick_seg"] = {}
             state["last_mouse"] = mouse
         state["mouse_down"] = pressed
         for event in pygame.event.get():
@@ -1449,6 +1923,9 @@ def main():
                     state, event, mouse, sounds, resources):
                 continue
             if event.type == pygame.KEYDOWN:
+                if state.get("hex_edit") is not None and state.get("panel") == "bg":
+                    if handle_hex_key(state, event, state["bg"], sounds):
+                        continue
                 handle_keydown(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 panel_visible = is_panel_visible(state, mouse, now)
@@ -1456,6 +1933,8 @@ def main():
                     handle_top_button(state, "settings", sounds)
                 elif ADD_BTN.collidepoint(mouse):
                     handle_top_button(state, "add", sounds)
+                elif BG_BTN.collidepoint(mouse):
+                    handle_top_button(state, "bg", sounds)
                 elif panel_visible and handle_panel_click(state, mouse, notes, assets, rng, sounds,
                                                           resources):
                     pass
@@ -1464,6 +1943,17 @@ def main():
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 state["drag"] = None
                 state["resize"] = None
+
+        # 滑块拖动：按住期间实时跟随鼠标，松手落盘
+        if state.get("bg_slider"):
+            key = state["bg_slider"]
+            if pressed:
+                cfg = state.setdefault("bg", default_bg_config())
+                cfg[key] = bg_slider_value(key, mouse[0])
+                state["status"] = f"{BG_SLIDER_LABELS[key]}：{cfg[key]}"
+            else:
+                state["bg_slider"] = None
+                save_bg_config(state.setdefault("bg", default_bg_config()))
 
         # 按住判定：无论在哪按下，按住移动经过 Drag 持续触发、Flick 滑动触发（每次按下一次）
         if pressed:
