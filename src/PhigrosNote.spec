@@ -1,3 +1,5 @@
+import glob
+
 # -*- mode: python ; coding: utf-8 -*-
 
 
@@ -5,7 +7,11 @@ a = Analysis(
     ['D:/PhigrosNote/src/PhigrosNote.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=(
+        [(f, 'Assets') for f in glob.glob('D:/PhigrosNote/Assets/*.png')]
+        + [('D:/PhigrosNote/Assets/Audio', 'Assets/Audio'),
+           ('D:/PhigrosNote/Assets/FX', 'Assets/FX')]
+    ),
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

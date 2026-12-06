@@ -149,7 +149,17 @@ def game_dir() -> str:
 
 
 def resource_path(rel: str) -> str:
-    """直接读取游戏目录下素材目录中的文件。"""
+    """素材路径：打包后优先读 exe 内嵌资源，其次读 exe 同目录。
+
+    这样单独一个 exe 也能直接运行；用户导入的资源包仍写到 exe 同目录
+    （打包时排除了 Packs，内嵌目录只读）。
+    """
+    if getattr(sys, "frozen", False):
+        base = getattr(sys, "_MEIPASS", None)
+        if base:
+            candidate = os.path.join(base, rel)
+            if os.path.exists(candidate):
+                return candidate
     return os.path.join(game_dir(), rel)
 
 
