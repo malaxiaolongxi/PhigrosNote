@@ -45,7 +45,7 @@ PACK_FILES = {
 PACK_AUDIO = {"Tap": "click.ogg", "Drag": "drag.ogg", "Flick": "flick.ogg"}
 PACKS_DIR = os.path.join(ASSET_DIR, "Packs")
 PACK_CONFIG = os.path.join(ASSET_DIR, "active_pack.txt")
-PANEL_BTNS = {
+ADD_BTNS = {
     "tap":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 52,  84, 34),
     "drag":   pygame.Rect(PANEL_X + 110, PANEL_Y + 52,  84, 34),
     "flick":  pygame.Rect(PANEL_X + 204, PANEL_Y + 52,  84, 34),
@@ -56,18 +56,24 @@ PANEL_BTNS = {
     "random": pygame.Rect(PANEL_X + 154, PANEL_Y + 152, 138, 34),
     "add":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 205, 130, 38),
     "clear":  pygame.Rect(PANEL_X + 158, PANEL_Y + 205, 134, 38),
-    "fx_yellow": pygame.Rect(PANEL_X + 16,  PANEL_Y + 272, 84, 34),
-    "fx_blue":   pygame.Rect(PANEL_X + 110, PANEL_Y + 272, 84, 34),
-    "fx_random": pygame.Rect(PANEL_X + 204, PANEL_Y + 272, 84, 34),
-    "edit":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 318, 130, 34),
-    "fx_back":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 386, 130, 30),
-    "fx_front": pygame.Rect(PANEL_X + 158, PANEL_Y + 386, 134, 30),
-    "del_on":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 452, 130, 30),
-    "del_off":  pygame.Rect(PANEL_X + 158, PANEL_Y + 452, 134, 30),
-    "pack":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 500, 194, 34),
-    "default": pygame.Rect(PANEL_X + 216, PANEL_Y + 500, 78, 34),
     "close":  pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
 }
+SETTINGS_BTNS = {
+    "fx_yellow": pygame.Rect(PANEL_X + 16,  PANEL_Y + 74,  84, 34),
+    "fx_blue":   pygame.Rect(PANEL_X + 110, PANEL_Y + 74,  84, 34),
+    "fx_random": pygame.Rect(PANEL_X + 204, PANEL_Y + 74,  84, 34),
+    "fx_back":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 142, 130, 30),
+    "fx_front":  pygame.Rect(PANEL_X + 158, PANEL_Y + 142, 134, 30),
+    "del_on":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 210, 130, 30),
+    "del_off":   pygame.Rect(PANEL_X + 158, PANEL_Y + 210, 134, 30),
+    "edit":      pygame.Rect(PANEL_X + 16,  PANEL_Y + 252, 130, 34),
+    "pack":      pygame.Rect(PANEL_X + 16,  PANEL_Y + 300, 194, 34),
+    "default":   pygame.Rect(PANEL_X + 216, PANEL_Y + 300, 78, 34),
+    "close":     pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
+}
+# 合并字典，保持旧调用/测试兼容
+PANEL_BTNS = {**ADD_BTNS, **SETTINGS_BTNS}
+PANEL_HEIGHTS = {"add": 270, "settings": 400}
 
 
 def enable_dpi_awareness():
@@ -842,17 +848,32 @@ def handle_keydown(key: int) -> bool:
     return False
 
 
-def get_panel_rect() -> pygame.Rect:
-    return pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H)
+def get_panel_rect(name: str | None = None) -> pygame.Rect:
+    return pygame.Rect(PANEL_X, PANEL_Y, PANEL_W,
+                       PANEL_HEIGHTS.get(name or "settings", PANEL_H))
+
+
+def visible_panel(state: dict, mouse: tuple[int, int], now: float) -> str | None:
+    """返回当前应显示的面板名：'add' / 'settings' / None。
+
+    钉住优先；其次悬停对应顶部按钮；最后是浮出后的宽限窗口（需鼠标仍在面板内）。
+    """
+    pinned = state.get("panel")
+    if pinned:
+        return pinned
+    if state.get("pinned"):
+        return state.get("hover_panel") or "settings"
+    if SETTINGS_BTN.collidepoint(mouse):
+        return "settings"
+    if ADD_BTN.collidepoint(mouse):
+        return "add"
+    if now < state.get("hide_at", 0):
+        return state.get("hover_panel") or "settings"
+    return None
 
 
 def is_panel_visible(state: dict, mouse: tuple[int, int], now: float) -> bool:
-    """面板只在钉住、悬停设置按钮、或已浮出后的宽限窗口内可见。
-
-    不能直接用面板矩形判定显示：面板未显示时该矩形是隐形热区，
-    鼠标路过会误触发浮出。面板矩形只用于「已显示时」续期。
-    """
-    return state["pinned"] or SETTINGS_BTN.collidepoint(mouse) or now < state["hide_at"]
+    return visible_panel(state, mouse, now) is not None
 
 
 class NoteKey:
@@ -1047,72 +1068,156 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
     if picker:
         draw_pack_picker(screen, fonts, picker, mouse)
         return
-    if not panel_visible:
-        return
-    panel = pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H)
+    name = state.get("panel_name")
+    if name is None:
+        if not panel_visible:
+            return
+        name = "settings"
+    if name == "add":
+        draw_add_panel(screen, fonts, state, mouse)
+    else:
+        draw_settings_panel(screen, fonts, state, mouse)
+
+
+def draw_add_panel(screen, fonts, state, mouse):
+    """独立的「添加」浮窗：类型、数量、分布、添加、清空。"""
+    panel = get_panel_rect("add")
     pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
     pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
     title = fonts["title"].render("添加判定键", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
-    draw_button(screen, PANEL_BTNS["close"], "×", fonts["small"], hover=PANEL_BTNS["close"].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["close"], "×", fonts["small"],
+                hover=ADD_BTNS["close"].collidepoint(mouse))
 
     for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
-        draw_button(screen, PANEL_BTNS[key], kind, fonts["label"],
-                    selected=state["kind"] == kind, hover=PANEL_BTNS[key].collidepoint(mouse))
+        draw_button(screen, ADD_BTNS[key], kind, fonts["label"],
+                    selected=state["kind"] == kind, hover=ADD_BTNS[key].collidepoint(mouse))
     label = fonts["label"].render("数量", True, (210, 210, 210))
     screen.blit(label, (PANEL_X + 16, PANEL_Y + 108))
-    draw_button(screen, PANEL_BTNS["minus"], "−", fonts["label"], hover=PANEL_BTNS["minus"].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["minus"], "−", fonts["label"],
+                hover=ADD_BTNS["minus"].collidepoint(mouse))
     cnt = fonts["label"].render(str(state["count"]), True, (255, 255, 255))
-    screen.blit(cnt, cnt.get_rect(center=PANEL_BTNS["count"].center))
-    draw_button(screen, PANEL_BTNS["plus"], "+", fonts["label"], hover=PANEL_BTNS["plus"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["same"], "同一位置", fonts["label"],
-                selected=state["mode"] == "same", hover=PANEL_BTNS["same"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["random"], "随机分布", fonts["label"],
-                selected=state["mode"] == "random", hover=PANEL_BTNS["random"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["add"], "添加", fonts["label"], hover=PANEL_BTNS["add"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["clear"], "清空", fonts["label"], hover=PANEL_BTNS["clear"].collidepoint(mouse))
+    screen.blit(cnt, cnt.get_rect(center=ADD_BTNS["count"].center))
+    draw_button(screen, ADD_BTNS["plus"], "+", fonts["label"],
+                hover=ADD_BTNS["plus"].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["same"], "同一位置", fonts["label"],
+                selected=state["mode"] == "same", hover=ADD_BTNS["same"].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["random"], "随机分布", fonts["label"],
+                selected=state["mode"] == "random", hover=ADD_BTNS["random"].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["add"], "添加", fonts["label"],
+                hover=ADD_BTNS["add"].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["clear"], "清空", fonts["label"],
+                hover=ADD_BTNS["clear"].collidepoint(mouse))
+
+
+def draw_settings_panel(screen, fonts, state, mouse):
+    """设置浮窗：特效色、层级、点击删除、编辑、资源包。"""
+    panel = get_panel_rect("settings")
+    pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
+    pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
+    title = fonts["title"].render("设置", True, (255, 255, 255))
+    screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
+    draw_button(screen, SETTINGS_BTNS["close"], "×", fonts["small"],
+                hover=SETTINGS_BTNS["close"].collidepoint(mouse))
+
     fx_label = fonts["small"].render("击打特效色", True, (210, 210, 210))
-    screen.blit(fx_label, (PANEL_X + 16, PANEL_Y + 253))
+    screen.blit(fx_label, (PANEL_X + 16, PANEL_Y + 50))
     for key, label in (("fx_yellow", "黄"), ("fx_blue", "蓝"), ("fx_random", "随机")):
-        draw_button(screen, PANEL_BTNS[key], label, fonts["label"],
+        draw_button(screen, SETTINGS_BTNS[key], label, fonts["label"],
                     selected=state.get("fx_color", "随机") == label,
-                    hover=PANEL_BTNS[key].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["edit"], "编辑" if not state.get("edit_mode", False) else "退出编辑",
-                fonts["label"], selected=state.get("edit_mode", False),
-                hover=PANEL_BTNS["edit"].collidepoint(mouse))
+                    hover=SETTINGS_BTNS[key].collidepoint(mouse))
     layer_label = fonts["small"].render("特效层级", True, (210, 210, 210))
-    screen.blit(layer_label, (PANEL_X + 16, PANEL_Y + 367))
-    draw_button(screen, PANEL_BTNS["fx_back"], "按键后方", fonts["small"],
+    screen.blit(layer_label, (PANEL_X + 16, PANEL_Y + 118))
+    draw_button(screen, SETTINGS_BTNS["fx_back"], "按键后方", fonts["small"],
                 selected=state.get("fx_layer", "后方") == "后方",
-                hover=PANEL_BTNS["fx_back"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["fx_front"], "按键前方", fonts["small"],
+                hover=SETTINGS_BTNS["fx_back"].collidepoint(mouse))
+    draw_button(screen, SETTINGS_BTNS["fx_front"], "按键前方", fonts["small"],
                 selected=state.get("fx_layer", "后方") == "前方",
-                hover=PANEL_BTNS["fx_front"].collidepoint(mouse))
+                hover=SETTINGS_BTNS["fx_front"].collidepoint(mouse))
     del_label = fonts["small"].render("点击后删除按键", True, (210, 210, 210))
-    screen.blit(del_label, (PANEL_X + 16, PANEL_Y + 433))
-    draw_button(screen, PANEL_BTNS["del_on"], "开启", fonts["small"],
+    screen.blit(del_label, (PANEL_X + 16, PANEL_Y + 186))
+    draw_button(screen, SETTINGS_BTNS["del_on"], "开启", fonts["small"],
                 selected=state.get("delete_on_click", False),
-                hover=PANEL_BTNS["del_on"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["del_off"], "关闭", fonts["small"],
+                hover=SETTINGS_BTNS["del_on"].collidepoint(mouse))
+    draw_button(screen, SETTINGS_BTNS["del_off"], "关闭", fonts["small"],
                 selected=not state.get("delete_on_click", False),
-                hover=PANEL_BTNS["del_off"].collidepoint(mouse))
+                hover=SETTINGS_BTNS["del_off"].collidepoint(mouse))
+    draw_button(screen, SETTINGS_BTNS["edit"],
+                "编辑" if not state.get("edit_mode", False) else "退出编辑",
+                fonts["label"], selected=state.get("edit_mode", False),
+                hover=SETTINGS_BTNS["edit"].collidepoint(mouse))
     pack_name = state.get("pack_name", "默认")
-    draw_marquee_button(screen, PANEL_BTNS["pack"], f"导入资源包 [{pack_name}]",
-                        fonts["small"], hover=PANEL_BTNS["pack"].collidepoint(mouse))
-    draw_button(screen, PANEL_BTNS["default"], "默认", fonts["small"],
-                hover=PANEL_BTNS["default"].collidepoint(mouse))
+    draw_marquee_button(screen, SETTINGS_BTNS["pack"], f"导入资源包 [{pack_name}]",
+                        fonts["small"], hover=SETTINGS_BTNS["pack"].collidepoint(mouse))
+    draw_button(screen, SETTINGS_BTNS["default"], "默认", fonts["small"],
+                hover=SETTINGS_BTNS["default"].collidepoint(mouse))
     status = fonts["small"].render(state["status"], True, (150, 220, 180))
-    screen.blit(status, (PANEL_X + 16, PANEL_Y + 544))
+    screen.blit(status, (PANEL_X + 16, PANEL_Y + 346))
     tip = fonts["small"].render("F11 全屏 · 编辑后拖动按键 / 拖白点缩放", True, (130, 130, 130))
-    screen.blit(tip, (PANEL_X + 16, PANEL_Y + 564))
+    screen.blit(tip, (PANEL_X + 16, PANEL_Y + 368))
 
 
 def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
                        assets: dict, rng: random.Random,
                        sounds: dict | None = None, resources: dict | None = None) -> bool:
-    """返回是否命中面板按钮，并按规定触发音效。"""
-    if PANEL_BTNS["pack"].collidepoint(mouse):
-        # 使用 Windows 原生文件对话框，仅显示 .zip 压缩包
+    """按当前显示的面板分派点击。"""
+    name = state.get("panel_name") or state.get("panel") or "settings"
+    if name == "add":
+        return handle_add_click(state, mouse, notes, assets, rng, sounds)
+    return handle_settings_panel_click(state, mouse, sounds, resources)
+
+
+def handle_add_click(state: dict, mouse: tuple[int, int], notes: list,
+                     assets: dict, rng: random.Random,
+                     sounds: dict | None = None) -> bool:
+    """添加浮窗：类型 / 数量 / 分布 / 添加 / 清空。"""
+    for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
+        if ADD_BTNS[key].collidepoint(mouse):
+            state["kind"] = kind
+            play_sound(sounds, "click")
+            return True
+    if ADD_BTNS["minus"].collidepoint(mouse):
+        state["count"] = max(1, state["count"] - 1)
+        play_sound(sounds, "click")
+        return True
+    if ADD_BTNS["plus"].collidepoint(mouse):
+        state["count"] = min(MAX_BATCH, state["count"] + 1)
+        play_sound(sounds, "click")
+        return True
+    if ADD_BTNS["same"].collidepoint(mouse):
+        state["mode"] = "same"
+        play_sound(sounds, "click")
+        return True
+    if ADD_BTNS["random"].collidepoint(mouse):
+        state["mode"] = "random"
+        play_sound(sounds, "click")
+        return True
+    if ADD_BTNS["add"].collidepoint(mouse):
+        _, state["status"] = add_notes(notes, state["kind"], state["count"],
+                                       state["mode"], assets, rng)
+        state["pinned"] = True
+        state["panel"] = "add"
+        play_sound(sounds, "click")
+        return True
+    if ADD_BTNS["clear"].collidepoint(mouse):
+        notes.clear()
+        state["status"] = "已清空 · 0 个按键"
+        play_sound(sounds, "back")
+        return True
+    if ADD_BTNS["close"].collidepoint(mouse):
+        state["panel"] = None
+        state["pinned"] = False
+        state["hide_at"] = 0
+        play_sound(sounds, "exit")
+        return True
+    return False
+
+
+def handle_settings_panel_click(state: dict, mouse: tuple[int, int],
+                                sounds: dict | None = None,
+                                resources: dict | None = None) -> bool:
+    """设置浮窗：特效色 / 层级 / 删除 / 编辑 / 资源包。"""
+    if SETTINGS_BTNS["pack"].collidepoint(mouse):
         path = _choose_zip_native("选择资源包（仅 .zip）")
         if path:
             state["status"] = import_resource_pack(path)
@@ -1122,76 +1227,47 @@ def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
             state["status"] = "已取消导入"
         play_sound(sounds, "click")
         return True
-    if PANEL_BTNS["default"].collidepoint(mouse):
+    if SETTINGS_BTNS["default"].collidepoint(mouse):
         state["status"] = clear_resource_pack()
         state["pack_name"] = "默认"
         reload_resources(resources)
         play_sound(sounds, "back")
         return True
-    for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
-        if PANEL_BTNS[key].collidepoint(mouse):
-            state["kind"] = kind
-            play_sound(sounds, "click")
-            return True
-    if PANEL_BTNS["minus"].collidepoint(mouse):
-        state["count"] = max(1, state["count"] - 1)
-        return True
-    if PANEL_BTNS["plus"].collidepoint(mouse):
-        state["count"] = min(MAX_BATCH, state["count"] + 1)
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["same"].collidepoint(mouse):
-        state["mode"] = "same"
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["random"].collidepoint(mouse):
-        state["mode"] = "random"
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["add"].collidepoint(mouse):
-        _, state["status"] = add_notes(notes, state["kind"], state["count"],
-                                       state["mode"], assets, rng)
-        state["pinned"] = True  # 点击添加 -> 面板常驻
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["clear"].collidepoint(mouse):
-        notes.clear()
-        state["status"] = "已清空 · 0 个按键"
-        return True
     for key, color in (("fx_yellow", "黄"), ("fx_blue", "蓝"), ("fx_random", "随机")):
-        if PANEL_BTNS[key].collidepoint(mouse):
+        if SETTINGS_BTNS[key].collidepoint(mouse):
             state["fx_color"] = color
             state["status"] = f"击打特效色：{color}"
             play_sound(sounds, "click")
             return True
-    if PANEL_BTNS["edit"].collidepoint(mouse):
+    if SETTINGS_BTNS["fx_back"].collidepoint(mouse):
+        state["fx_layer"] = "后方"
+        state["status"] = "特效层级：按键后方"
+        play_sound(sounds, "click")
+        return True
+    if SETTINGS_BTNS["fx_front"].collidepoint(mouse):
+        state["fx_layer"] = "前方"
+        state["status"] = "特效层级：按键前方"
+        play_sound(sounds, "click")
+        return True
+    if SETTINGS_BTNS["del_on"].collidepoint(mouse):
+        state["delete_on_click"] = True
+        state["status"] = "点击按键后：删除该按键"
+        play_sound(sounds, "click")
+        return True
+    if SETTINGS_BTNS["del_off"].collidepoint(mouse):
+        state["delete_on_click"] = False
+        state["status"] = "点击按键后：保留该按键"
+        play_sound(sounds, "click")
+        return True
+    if SETTINGS_BTNS["edit"].collidepoint(mouse):
         entering = not state.get("edit_mode", False)
         state["edit_mode"] = entering
         state["status"] = ("编辑模式：拖动按键移动 / 拖白点等比缩放"
                            if entering else "已退出编辑模式")
         play_sound(sounds, "click" if entering else "back")
         return True
-    if PANEL_BTNS["fx_back"].collidepoint(mouse):
-        state["fx_layer"] = "后方"
-        state["status"] = "特效层级：按键后方"
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["fx_front"].collidepoint(mouse):
-        state["fx_layer"] = "前方"
-        state["status"] = "特效层级：按键前方"
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["del_on"].collidepoint(mouse):
-        state["delete_on_click"] = True
-        state["status"] = "点击按键后：删除该按键"
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["del_off"].collidepoint(mouse):
-        state["delete_on_click"] = False
-        state["status"] = "点击按键后：保留该按键"
-        play_sound(sounds, "click")
-        return True
-    if PANEL_BTNS["close"].collidepoint(mouse):
+    if SETTINGS_BTNS["close"].collidepoint(mouse):
+        state["panel"] = None
         state["pinned"] = False
         state["hide_at"] = 0
         play_sound(sounds, "exit")
@@ -1199,11 +1275,17 @@ def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
     return False
 
 
-def handle_settings_click(state: dict, sounds: dict | None):
-    """点击设置按钮切换面板钉住状态并播放进入/退出音。"""
-    was_pinned = state["pinned"]
-    state["pinned"] = not was_pinned
-    play_sound(sounds, "enter" if not was_pinned else "exit")
+
+def handle_top_button(state: dict, name: str, sounds: dict | None):
+    """点击顶部「设置」/「添加」：固定对应面板，始终播放进入音效。
+
+    退出音效只由面板上的 × 触发，避免第二次点击同一按钮就变成「退出」。
+    """
+    state["panel"] = name
+    state["pinned"] = True
+    state["hover_panel"] = name
+    state["panel_name"] = name
+    play_sound(sounds, "enter")
 
 
 def handle_note_click(state: dict, notes: list[NoteKey],
@@ -1271,16 +1353,11 @@ def main():
             if event.type == pygame.KEYDOWN:
                 handle_keydown(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                hover_settings = SETTINGS_BTN.collidepoint(mouse)
                 panel_visible = is_panel_visible(state, mouse, now)
-                if hover_settings:
-                    # 只有点击设置按钮才发声；悬停浮出/自动收起不发声
-                    handle_settings_click(state, sounds)
+                if SETTINGS_BTN.collidepoint(mouse):
+                    handle_top_button(state, "settings", sounds)
                 elif ADD_BTN.collidepoint(mouse):
-                    # 独立「添加」按钮：按当前类型/数量/位置直接添加
-                    _, state["status"] = add_notes(notes, state["kind"], state["count"],
-                                                   state["mode"], assets, rng)
-                    play_sound(sounds, "click")
+                    handle_top_button(state, "add", sounds)
                 elif panel_visible and handle_panel_click(state, mouse, notes, assets, rng, sounds,
                                                           resources):
                     pass
@@ -1306,10 +1383,17 @@ def main():
         effects[:] = [fx for fx in effects if effect_progress(fx, now_ticks) < 1.0]
 
         hover_settings = SETTINGS_BTN.collidepoint(mouse)
-        visible_now = is_panel_visible(state, mouse, now)
-        if state["pinned"] or hover_settings or (visible_now and get_panel_rect().collidepoint(mouse)):
+        hover_add = ADD_BTN.collidepoint(mouse)
+        if hover_settings:
+            state["hover_panel"] = "settings"
+        elif hover_add:
+            state["hover_panel"] = "add"
+        panel_name = visible_panel(state, mouse, now)
+        state["panel_name"] = panel_name
+        if panel_name and (hover_settings or hover_add
+                           or get_panel_rect(panel_name).collidepoint(mouse)):
             state["hide_at"] = now + 0.25
-        panel_visible = is_panel_visible(state, mouse, now)
+        panel_visible = panel_name is not None
 
         want_cursor = pygame.SYSTEM_CURSOR_HAND if is_hand_cursor(
             mouse, notes, panel_visible, state["edit_mode"]) else pygame.SYSTEM_CURSOR_ARROW

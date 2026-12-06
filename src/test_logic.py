@@ -118,7 +118,7 @@ class TestAssets(unittest.TestCase):
 
     def test_11_panel_click_add_pins_panel(self):
         state = {"kind": "Tap", "count": 2, "mode": "same", "pinned": False,
-                 "hide_at": 0.0, "status": ""}
+                 "hide_at": 0.0, "status": "", "panel_name": "add"}
         notes = []
         r = app.PANEL_BTNS["add"].center
         self.assertTrue(app.handle_panel_click(state, r, notes, self.assets, random.Random(5)))
@@ -132,7 +132,7 @@ class TestAssets(unittest.TestCase):
 
     def test_12_count_button_clamps_to_batch(self):
         state = {"kind": "Tap", "count": 1, "mode": "same", "pinned": False,
-                 "hide_at": 0.0, "status": ""}
+                 "hide_at": 0.0, "status": "", "panel_name": "add"}
         notes = []
         for _ in range(15):
             app.handle_panel_click(state, app.PANEL_BTNS["plus"].center,
@@ -175,24 +175,27 @@ class TestAssets(unittest.TestCase):
             def play(self):
                 log.append(self.name)
         sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
-        state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": False,
-                 "hide_at": 0.0, "status": "", "edit_mode": False}
         notes = []
+        state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": False,
+                 "hide_at": 0.0, "status": "", "edit_mode": False, "panel_name": "add"}
         def click(name):
             app.handle_panel_click(state, app.PANEL_BTNS[name].center,
                                    notes, self.assets, random.Random(1), sounds)
-        for name in ("tap", "plus", "same", "add", "edit", "edit", "close"):
+        # 添加面板：类型/加号/分布/减号 -> click；添加 -> click；清空 -> back；关闭 -> exit
+        for name in ("tap", "plus", "same", "minus", "add", "clear", "close"):
             click(name)
         self.assertEqual(log, ["click", "click", "click", "click", "click", "back", "exit"])
+        # 设置面板
         log.clear()
-        click("minus")  # 减少数量未列入发声范围
-        self.assertEqual(log, [])
+        state["panel_name"] = "settings"
+        for name in ("fx_blue", "fx_back", "del_on", "edit", "edit", "close"):
+            click(name)
+        self.assertEqual(log, ["click", "click", "click", "click", "back", "exit"])
+        # 顶部按钮：始终进入音效（退出只由 × 触发）
         log.clear()
-        app.handle_settings_click(state, sounds)
-        self.assertEqual(log, ["enter"])
-        log.clear()
-        app.handle_settings_click(state, sounds)
-        self.assertEqual(log, ["exit"])
+        app.handle_top_button(state, "settings", sounds)
+        app.handle_top_button(state, "add", sounds)
+        self.assertEqual(log, ["enter", "enter"])
 
     def test_17_note_click_sound_only_outside_edit_mode(self):
         log = []
