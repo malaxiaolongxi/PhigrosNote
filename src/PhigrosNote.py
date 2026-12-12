@@ -16,46 +16,84 @@ import pygame.gfxdraw
 
 # ---------- 抗锯齿绘制原语 ----------
 # pygame.draw.* 默认不开抗锯齿，放大/小圆点会出现明显锯齿。
-# 统一走这里：先画到 4x 离屏 Surface，用 smoothscale 缩回，得到平滑边缘。
+# 统一走这里：填充与描边画在同一张 4x 离屏 Surface 上，一次性 smoothscale 缩回。
+# 关键：填充和描边必须同图绘制 + 同一次重采样，否则两次缩放的边缘 alpha 对不齐，
+# 会出现描边断续/虚边（v0.20 的 bug）。
 _AA_FACTOR = 4
 _aa_cache: dict = {}
 
 
-def aa_circle(screen, color, center, radius: int, width: int = 0):
-    """抗锯齿圆：width=0 实心，否则为描边宽度。"""
-    radius = max(1, int(radius))
-    d = radius * 2 + 4
-    key = (d, tuple(color), width)
+def _aa_round_surf(w: int, h: int, r: int, fill, outline, width: int):
+    key = (w, h, r, fill, outline, width)
     surf = _aa_cache.get(key)
-    if surf is None:
-        big = pygame.Surface((d * _AA_FACTOR, d * _AA_FACTOR), pygame.SRCALPHA)
-        c = (d * _AA_FACTOR) // 2
-        r = radius * _AA_FACTOR
-        if width <= 0:
-            pygame.draw.circle(big, color, (c, c), r)
-        else:
-            pygame.draw.circle(big, color, (c, c), r, max(1, width * _AA_FACTOR))
-        surf = pygame.transform.smoothscale(big, (d, d))
-        _aa_cache[key] = surf
-    screen.blit(surf, (int(center[0]) - d // 2, int(center[1]) - d // 2))
+    if surf is not None:
+        return surf
+    S = _AA_FACTOR
+    big = pygame.Surface((w * S, h * S), pygame.SRCALPHA)
+    br = max(0, min(r * S, (w * S) // 2, (h * S) // 2))
+    ow = max(1, width * S)
+    if outline is not None and width > 0:
+        # 先整块画描边色（外圈），再内缩画填充色，描边宽度实打实 ow 像素
+        pygame.draw.rect(big, outline, (0, 0, w * S, h * S), border_radius=br)
+        inset = pygame.Rect(ow, ow, max(0, w * S - 2 * ow), max(0, h * S - 2 * ow))
+        if fill is not None:
+            pygame.draw.rect(big, fill, inset,
+                             border_radius=max(0, br - ow))
+    elif fill is not None:
+        pygame.draw.rect(big, fill, (0, 0, w * S, h * S), border_radius=br)
+    surf = pygame.transform.smoothscale(big, (w, h))
+    _aa_cache[key] = surf
+    return surf
 
 
-def aa_round_rect(screen, color, rect, radius: int, width: int = 0):
-    """抗锯齿圆角矩形/边框，替代 pygame.draw.rect 的 border_radius。"""
-    x, y, w, h = rect
+def aa_round_box(screen, fill, outline, rect, radius: int, width: int = 1):
+    """抗锯齿圆角矩形：填充 + 描边一次绘制，边缘连续。fill/outline 可单独为 None。"""
+    x, y, w, h = [int(v) for v in rect]
     if w <= 0 or h <= 0:
         return
     r = max(0, min(int(radius), w // 2, h // 2))
-    big = pygame.Surface((w * _AA_FACTOR, h * _AA_FACTOR), pygame.SRCALPHA)
-    br = r * _AA_FACTOR
-    bw, bh = w * _AA_FACTOR, h * _AA_FACTOR
-    if width <= 0:
-        pygame.draw.rect(big, color, (0, 0, bw, bh), border_radius=br)
-    else:
-        pygame.draw.rect(big, color, (0, 0, bw, bh), max(1, width * _AA_FACTOR),
-                         border_radius=br)
-    surf = pygame.transform.smoothscale(big, (w, h))
-    screen.blit(surf, (x, y))
+    screen.blit(_aa_round_surf(w, h, r, fill, outline, width), (x, y))
+
+
+def aa_round_rect(screen, color, rect, radius: int, width: int = 0):
+    """兼容旧调用：width=0 纯填充，否则纯描边。成对调用请改用 aa_round_box。"""
+    aa_round_box(screen, color if width <= 0 else None,
+                 color if width > 0 else None, rect, radius, width)
+
+
+def _aa_circle_surf(radius: int, fill, outline, width: int):
+    d = radius * 2 + 4
+    key = ("circle", d, fill, outline, width)
+    surf = _aa_cache.get(key)
+    if surf is not None:
+        return surf
+    S = _AA_FACTOR
+    big = pygame.Surface((d * S, d * S), pygame.SRCALPHA)
+    c = (d * S) // 2
+    r = radius * S
+    ow = max(1, width * S)
+    if outline is not None and width > 0:
+        pygame.draw.circle(big, outline, (c, c), r)
+        if fill is not None:
+            pygame.draw.circle(big, fill, (c, c), max(0, r - ow))
+    elif fill is not None:
+        pygame.draw.circle(big, fill, (c, c), r)
+    surf = pygame.transform.smoothscale(big, (d, d))
+    _aa_cache[key] = surf
+    return surf
+
+
+def aa_circle_box(screen, fill, outline, center, radius: int, width: int = 1):
+    """抗锯齿圆：填充 + 描边一次绘制。"""
+    radius = max(1, int(radius))
+    surf = _aa_circle_surf(radius, fill, outline, width)
+    d = surf.get_width()
+    screen.blit(surf, (int(center[0]) - d // 2, int(center[1]) - d // 2))
+
+
+def aa_circle(screen, color, center, radius: int, width: int = 0):
+    aa_circle_box(screen, color if width <= 0 else None,
+                  color if width > 0 else None, center, radius, width)
 
 
 def aa_text(screen, font, text, color, center=None, topleft=None):
@@ -731,8 +769,7 @@ def draw_pack_picker(screen: pygame.Surface, fonts: dict, picker: dict, mouse):
     screen.blit(shade, (0, 0))
 
     r = picker_rect()
-    aa_round_rect(screen, (22, 22, 24), r, 10)
-    aa_round_rect(screen, (80, 80, 84), r, 10, 1)
+    aa_round_box(screen, (22, 22, 24), (80, 80, 84), r, 10)
 
     title = fonts["title"].render("选择资源包", True, (255, 255, 255))
     screen.blit(title, (r.left + 16, r.top + 12))
@@ -752,8 +789,7 @@ def draw_pack_picker(screen: pygame.Surface, fonts: dict, picker: dict, mouse):
     list_rect = pygame.Rect(r.left + 12, r.top + PICKER_LIST_TOP,
                             PICKER_W - 24,
                             PICKER_H - PICKER_LIST_TOP - PICKER_LIST_BOTTOM)
-    aa_round_rect(screen, (14, 14, 16), list_rect, 6)
-    aa_round_rect(screen, (60, 60, 64), list_rect, 6, 1)
+    aa_round_box(screen, (14, 14, 16), (60, 60, 64), list_rect, 6)
 
     entries = picker["entries"]
     rows = picker_visible_rows()
@@ -1286,8 +1322,7 @@ class NoteKey:
             r = handle_radius(self)
             m = r + 3
             cx, cy = int(self.rect.right - m), int(self.rect.bottom - m)
-            aa_circle(screen, (255, 255, 255), (cx, cy), r)
-            aa_circle(screen, (60, 60, 60), (cx, cy), r, 1)
+            aa_circle_box(screen, (255, 255, 255), (60, 60, 60), (cx, cy), r)
 
 
 def handle_radius(note: NoteKey) -> int:
@@ -1390,8 +1425,7 @@ def draw_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
                 font: pygame.font.Font, selected: bool = False, hover: bool = False):
     fill = (48, 118, 186) if selected else ((62, 62, 62) if hover else (34, 34, 34))
     border = (130, 200, 255) if selected else (90, 90, 90)
-    aa_round_rect(screen, fill, rect, 6)
-    aa_round_rect(screen, border, rect, 6, 1)
+    aa_round_box(screen, fill, border, rect, 6)
     aa_text(screen, font, text, (245, 245, 245), center=rect.center)
 
 
@@ -1421,8 +1455,7 @@ def draw_marquee_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
                         now: float | None = None):
     """按钮文字超宽时横向滚动（裁剪在按钮内），未超宽则居中。"""
     fill = (62, 62, 62) if hover else (34, 34, 34)
-    aa_round_rect(screen, fill, rect, 6)
-    aa_round_rect(screen, (90, 90, 90), rect, 6, 1)
+    aa_round_box(screen, fill, (90, 90, 90), rect, 6)
     label = font.render(text, True, (245, 245, 245))
     inner = rect.inflate(-14, 0)
     if label.get_width() <= inner.width:
@@ -1471,8 +1504,7 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
 def draw_add_panel(screen, fonts, state, mouse):
     """独立的「添加」浮窗：类型、数量、分布、添加、清空。"""
     panel = get_panel_rect("add")
-    aa_round_rect(screen, (18, 18, 18), panel, 8)
-    aa_round_rect(screen, (70, 70, 70), panel, 8, 1)
+    aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("添加判定键", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
     draw_button(screen, ADD_BTNS["close"], "×", fonts["small"],
@@ -1502,8 +1534,7 @@ def draw_add_panel(screen, fonts, state, mouse):
 def draw_settings_panel(screen, fonts, state, mouse):
     """设置浮窗：特效色、层级、点击删除、编辑、资源包。"""
     panel = get_panel_rect("settings")
-    aa_round_rect(screen, (18, 18, 18), panel, 8)
-    aa_round_rect(screen, (70, 70, 70), panel, 8, 1)
+    aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("设置", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
     draw_button(screen, SETTINGS_BTNS["close"], "×", fonts["small"],
@@ -1621,16 +1652,15 @@ def draw_slider(screen, fonts, key: str, value: int, mouse):
                       pygame.Rect(rect.x, rect.y + 4, fill_w, 6), 3)
     knob_x = rect.x + fill_w
     radius = 8 if hover else 7
-    aa_circle(screen, (245, 245, 245), (knob_x, rect.y + 7), radius)
-    aa_circle(screen, (40, 40, 40), (knob_x, rect.y + 7), radius, 2)
+    aa_circle_box(screen, (245, 245, 245), (40, 40, 40),
+                  (knob_x, rect.y + 7), radius, 2)
 
 
 def draw_bg_panel(screen, fonts, state, mouse):
     """背景浮窗：选择图片、适应模式、颜色蒙版（色号）、三个数值滑块。"""
     cfg = state.setdefault("bg", default_bg_config())
     panel = get_panel_rect("bg")
-    aa_round_rect(screen, (18, 18, 18), panel, 8)
-    aa_round_rect(screen, (70, 70, 70), panel, 8, 1)
+    aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("背景", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
     draw_button(screen, BG_BTNS["bg_close"], "×", fonts["small"],
@@ -1655,9 +1685,9 @@ def draw_bg_panel(screen, fonts, state, mouse):
         btn = BG_BTNS[f"mask_{i}"]
         active = (cfg.get("mask") is None) if rgb is None else (
             list(rgb) == [int(v) for v in (cfg.get("mask") or [])])
-        aa_round_rect(screen, rgb if rgb else (30, 30, 30), btn, 5)
-        aa_round_rect(screen, (255, 255, 255) if active else (90, 90, 90),
-                      btn, 5, 2 if active else 1)
+        aa_round_box(screen, rgb if rgb else (30, 30, 30),
+                     (255, 255, 255) if active else (90, 90, 90),
+                     btn, 5, 2 if active else 1)
         if rgb is None:
             t = fonts["small"].render("无", True, (230, 230, 230))
             screen.blit(t, t.get_rect(center=btn.center))
@@ -1666,9 +1696,9 @@ def draw_bg_panel(screen, fonts, state, mouse):
     color_hex = format_hex(cfg.get("mask"))
     shown = "#" + (hex_text if hex_text is not None else color_hex.lstrip("#"))
     field = BG_BTNS["hex_field"]
-    aa_round_rect(screen, (30, 30, 30), field, 5)
-    aa_round_rect(screen, (120, 200, 255) if hex_text is not None else (90, 90, 90),
-                  field, 5, 2 if hex_text is not None else 1)
+    aa_round_box(screen, (30, 30, 30),
+                 (120, 200, 255) if hex_text is not None else (90, 90, 90),
+                 field, 5, 2 if hex_text is not None else 1)
     t = fonts["label"].render(shown or "#------", True, (235, 235, 235))
     screen.blit(t, (field.x + 8, field.y + 5))
     if hex_text is not None and (pygame.time.get_ticks() // 500) % 2 == 0:
