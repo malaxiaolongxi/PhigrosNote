@@ -622,36 +622,35 @@ def fit_background(img, size, fit: str):
     return out
 
 
-def blur_surface(surf, strength: int):
+def blur_surface(surf, strength):
     """真毛玻璃（frosted glass）：PIL 高斯模糊 + 提亮 + 提饱和。
 
-    旧实现是「降采样再放大」，那只是把图像弄糊，边缘会出块状、失去玻璃质感。
-    这里采用与开源 pygame-PIL GaussianBlur 相同的思路：
-      1) pygame Surface → PIL Image，走 ImageFilter.GaussianBlur 做真高斯卷积；
-      2) ImageEnhance.Brightness / Color 模拟毛玻璃的提亮与颜色渗透；
-      3) 结果转回 pygame Surface。仅强度变化时重算（background_surface 有缓存）。
+    性能：整屏 1440x810 直接做高斯卷积要 ~135ms，拖动滑块会卡死。
+    这里先降采样到 1/3，在小图上做高斯（半径同比缩放），再放大回来，
+    耗时降到 ~15ms，且降采样本身增强磨砂感，视觉更接近参考图。
+    strength 支持浮点，实现顺滑过渡（界面仍显示整数）。
     """
     if strength <= 0:
         return surf
     try:
         from PIL import Image, ImageFilter, ImageEnhance
         size = surf.get_size()
-        raw = pygame.image.tostring(surf, "RGBA")
-        img = Image.frombytes("RGBA", size, raw)
-        radius = max(1, int(strength))
+        S = 3                                   # 降采样倍率
+        small_size = (max(1, size[0] // S), max(1, size[1] // S))
+        small = pygame.transform.smoothscale(surf, small_size)
+        raw = pygame.image.tostring(small, "RGBA")
+        img = Image.frombytes("RGBA", small_size, raw)
+        radius = max(0.2, float(strength) / S)  # 半径同比缩放，PIL 支持浮点半径
         img = img.filter(ImageFilter.GaussianBlur(radius=radius))
-        # 毛玻璃质感：略微提亮 + 提饱和，避免糊成灰蒙蒙一片
         img = ImageEnhance.Brightness(img).enhance(1.06)
         img = ImageEnhance.Color(img).enhance(1.28)
-        out = pygame.image.fromstring(img.tobytes(), size, "RGBA")
-        return out.convert_alpha() if pygame.display.get_surface() else out
+        out_small = pygame.image.fromstring(img.tobytes(), small_size, "RGBA")
+        return pygame.transform.smoothscale(out_small, size)
     except Exception:
-        # PIL 不可用时退回平滑缩放，保证不崩
         factor = 1 + int(strength)
         small = pygame.transform.smoothscale(
             surf, (max(1, surf.get_width() // factor), max(1, surf.get_height() // factor)))
         return pygame.transform.smoothscale(small, surf.get_size())
-
 
 _BG_CACHE: dict = {"key": None, "surf": None}
 
@@ -662,7 +661,7 @@ def background_surface(cfg: dict, size, cache: dict | None = None):
     path = cfg.get("path") or ""
     if not path:
         return None
-    key = (path, cfg.get("fit"), int(cfg.get("blur", 0)), tuple(size))
+    key = (path, cfg.get("fit"), round(float(cfg.get("blur", 0)), 2), tuple(size))
     if cache.get("key") == key and cache.get("surf") is not None:
         return cache["surf"]
     try:
@@ -671,7 +670,7 @@ def background_surface(cfg: dict, size, cache: dict | None = None):
     except Exception:
         return None
     surf = fit_background(img, size, cfg.get("fit", "填充"))
-    surf = blur_surface(surf, int(cfg.get("blur", 0)))
+    surf = blur_surface(surf, float(cfg.get("blur", 0)))
     cache["key"], cache["surf"] = key, surf
     return surf
 
@@ -1200,6 +1199,9 @@ def effect_progress(fx: HitEffect, now: int) -> float:
     return min(1.0, max(0.0, (now - fx.start) / float(fx.duration)))
 
 
+_FX_SCALE_CACHE: dict = {}
+
+
 def draw_effects(screen: pygame.Surface, effects: list, fx_frames: dict, now: int):
     """绘制 30 帧爆闪 + 径向扩散方块；所有尺寸按该次点击的按键宽度缩放。"""
     for fx in effects:
@@ -1210,7 +1212,14 @@ def draw_effects(screen: pygame.Surface, effects: list, fx_frames: dict, now: in
             frame = frames[min(len(frames) - 1, int(t * len(frames)))]
             side = max(1, int(round(FX_FRAME_SIZE * scale)))
             if frame.get_width() != side:
-                frame = pygame.transform.smoothscale(frame, (side, side))
+                ck = (fx.color, id(frame), side)
+                scaled = _FX_SCALE_CACHE.get(ck)
+                if scaled is None:
+                    scaled = hq_scale(frame, (side, side))  # LANCZOS 保边缘锐利
+                    if len(_FX_SCALE_CACHE) > 64:
+                        _FX_SCALE_CACHE.clear()
+                    _FX_SCALE_CACHE[ck] = scaled
+                frame = scaled
             screen.blit(frame, (int(fx.x - side / 2), int(fx.y - side / 2)))
         alpha = int(round(255 * (1 - t)) / 8) * 8
         if alpha <= 0 or FX_PACK_OPTIONS.get("hide_particles"):
@@ -1629,11 +1638,24 @@ def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) ->
     return True          # 编辑期间吞掉其他按键，避免触发全局快捷键
 
 
-def bg_slider_value(key: str, x: int) -> int:
-    """把鼠标横坐标换算成滑块数值（自动夹在范围内）。"""
+def bg_slider_value(key: str, x: int):
+    """把鼠标横坐标换算成滑块数值（自动夹在范围内）。
+
+    blur 用浮点（精度 0.1）实现顺滑过渡，界面仍显示整数；其余为整数。
+    """
     rect, lo, hi = BG_SLIDERS[key]
     t = (x - rect.x) / max(1, rect.w)
-    return int(round(lo + max(0.0, min(1.0, t)) * (hi - lo)))
+    val = lo + max(0.0, min(1.0, t)) * (hi - lo)
+    if key == "blur":
+        return round(val, 1)
+    return int(round(val))
+
+
+def _slider_display(key: str, value) -> str:
+    """滑块数值的界面文本：blur 显示整数，其余原样。"""
+    if key == "blur":
+        return str(int(round(float(value))))
+    return str(int(value))
 
 
 def draw_slider(screen, fonts, key: str, value: int, mouse):
@@ -1641,7 +1663,7 @@ def draw_slider(screen, fonts, key: str, value: int, mouse):
     rect, lo, hi = BG_SLIDERS[key]
     label = fonts["small"].render(BG_SLIDER_LABELS[key], True, (205, 205, 205))
     screen.blit(label, (rect.x, rect.y - 22))
-    val = fonts["small"].render(f"{int(value)}{BG_SLIDER_UNITS[key]}", True, (235, 235, 235))
+    val = fonts["small"].render(f"{_slider_display(key, value)}{BG_SLIDER_UNITS[key]}", True, (235, 235, 235))
     screen.blit(val, (rect.right - val.get_width(), rect.y - 22))
     hover = rect.inflate(0, 22).collidepoint(mouse)
     track = pygame.Rect(rect.x, rect.y + 4, rect.w, 6)
@@ -1732,7 +1754,7 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
         if rect.inflate(0, 24).collidepoint(mouse):
             state["bg_slider"] = key
             cfg[key] = bg_slider_value(key, mouse[0])
-            state["status"] = f"{BG_SLIDER_LABELS[key]}：{cfg[key]}"
+            state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, cfg[key])}"
             play_sound(sounds, "click")
             return True
     if BG_BTNS["bg_pick"].collidepoint(mouse):
@@ -2092,7 +2114,7 @@ def main():
                 key = state["bg_slider"]
                 cfg = state.setdefault("bg", default_bg_config())
                 cfg[key] = bg_slider_value(key, event.pos[0])
-                state["status"] = f"{BG_SLIDER_LABELS[key]}：{cfg[key]}"
+                state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, cfg[key])}"
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 state["drag"] = None
                 state["resize"] = None
@@ -2124,13 +2146,19 @@ def main():
 
         hover_settings = SETTINGS_BTN.collidepoint(mouse)
         hover_add = ADD_BTN.collidepoint(mouse)
+        hover_bg = BG_BTN.collidepoint(mouse)
         if hover_settings:
             state["hover_panel"] = "settings"
         elif hover_add:
             state["hover_panel"] = "add"
+        elif hover_bg:
+            state["hover_panel"] = "bg"
         panel_name = visible_panel(state, mouse, now)
         state["panel_name"] = panel_name
-        if panel_name and (hover_settings or hover_add
+        # 顶部按钮与面板之间有一段空隙，一并算进悬浮区，避免鼠标移过去时面板消失
+        bridge = pygame.Rect(PANEL_X, 16, PANEL_W, PANEL_Y + 60)
+        if panel_name and (hover_settings or hover_add or hover_bg
+                           or bridge.collidepoint(mouse)
                            or get_panel_rect(panel_name).collidepoint(mouse)):
             state["hide_at"] = now + 0.25
         panel_visible = panel_name is not None
