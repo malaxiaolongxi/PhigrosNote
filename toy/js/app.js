@@ -56,7 +56,7 @@
     preset: '纯黑', maskColor: '#000000', maskAlpha: 120, blur: 0, opacity: 255,
     notes: [], effects: [],
     activeTab: 'add', panelOpen: false,
-    pressed: false, lastPoint: null,
+    pressed: false, lastPoint: null, pointer: null,
     drag: null, resize: null,
     flickArmed: new Set(), flickSeg: new Map(), dragLast: new Map()
   };
@@ -209,6 +209,7 @@
     state.dragLast = new Map();
     state.pressed = false;
     state.lastPoint = null;
+    state.pointer = null;
   }
 
   // 按住判定：Drag 持续触发，Flick 一次按下可多次滑动。
@@ -261,6 +262,7 @@
     resetPressState();
     state.pressed = true;
     state.lastPoint = p;
+    state.pointer = p;
 
     if (state.editMode) {
       const note = findNoteAt(p);
@@ -291,8 +293,10 @@
   });
 
   canvas.addEventListener('pointermove', e => {
-    if (!loaded || !state.pressed) return;
+    if (!loaded) return;
     const p = localPoint(e);
+    state.pointer = state.pressed ? p : null;
+    if (!state.pressed) return;
     if (state.drag) {
       const n = state.drag.note;
       n.x = clamp(p.x - state.drag.off.x, 0, W - n.w);
@@ -310,7 +314,8 @@
       save();
       return;
     }
-    handleHold(p, performance.now());
+    // 连续判定交给渲染循环每帧处理：指针静止时 pointermove 不会触发，
+    // 但桌面版是按帧采样的，按住 Drag 仍应持续触发。
   });
 
   function endPointer() {
@@ -433,6 +438,8 @@
     if (loaded) {
       const now = performance.now();
       if (state.pressed) {
+        // 按帧采样：与桌面版主循环一致，指针静止时 Drag 也会持续触发。
+        if (state.pointer) handleHold(state.pointer, now);
         for (const seg of state.flickSeg.values()) {
           if (now - seg.t >= FLICK_RESET_PAUSE) { seg.path = 0; seg.fired = false; }
         }
