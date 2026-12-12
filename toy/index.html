@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05060a">
+<title>PhigrosNote · 判定键摆盘练习</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="viewport">
+  <div id="stage">
+    <canvas id="game" width="1280" height="720" aria-label="判定键摆盘画布"></canvas>
+
+    <div id="status" class="status">点按任意判定键试听 · 右下角「设置」可添加与编辑</div>
+
+    <button id="gear" class="gear" type="button" aria-label="打开设置面板" aria-expanded="false">
+      <span class="gear-icon" aria-hidden="true"></span><span>设置</span>
+    </button>
+
+    <section id="panel" class="panel hidden" aria-label="设置面板">
+      <header class="panel-head">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="add" role="tab">添加</button>
+          <button type="button" class="tab" data-tab="settings" role="tab">设置</button>
+          <button type="button" class="tab" data-tab="bg" role="tab">背景</button>
+        </div>
+        <button type="button" class="close" data-act="close" aria-label="关闭面板">×</button>
+      </header>
+
+      <div class="tab-body active" data-body="add">
+        <div class="group-title">判定键类型</div>
+        <div class="row">
+          <button type="button" class="btn selected" data-act="kind" data-value="Tap">Tap</button>
+          <button type="button" class="btn" data-act="kind" data-value="Drag">Drag</button>
+          <button type="button" class="btn" data-act="kind" data-value="Flick">Flick</button>
+        </div>
+        <div class="group-title">单次数量（最多 10）</div>
+        <div class="row">
+          <button type="button" class="btn narrow" data-act="minus" aria-label="减少数量">−</button>
+          <div id="count" class="count">1</div>
+          <button type="button" class="btn narrow" data-act="plus" aria-label="增加数量">+</button>
+        </div>
+        <div class="group-title">分布方式</div>
+        <div class="row">
+          <button type="button" class="btn" data-act="mode" data-value="same">同一位置</button>
+          <button type="button" class="btn selected" data-act="mode" data-value="random">随机分布</button>
+        </div>
+        <div class="row pair">
+          <button type="button" class="btn primary" data-act="add">添加按键</button>
+          <button type="button" class="btn" data-act="clear">清空</button>
+        </div>
+        <p class="note">同一水平线的按键会自动切换为双押提示样式。</p>
+      </div>
+
+      <div class="tab-body" data-body="settings">
+        <div class="group-title">击打特效颜色</div>
+        <div class="row">
+          <button type="button" class="btn" data-act="fx" data-value="黄">黄</button>
+          <button type="button" class="btn" data-act="fx" data-value="蓝">蓝</button>
+          <button type="button" class="btn selected" data-act="fx" data-value="随机">随机</button>
+        </div>
+        <div class="group-title">特效层级</div>
+        <div class="row">
+          <button type="button" class="btn selected" data-act="layer" data-value="后方">按键后方</button>
+          <button type="button" class="btn" data-act="layer" data-value="前方">按键前方</button>
+        </div>
+        <div class="group-title">击打后</div>
+        <div class="row">
+          <button type="button" class="btn selected" data-act="delete" data-value="off">保留按键</button>
+          <button type="button" class="btn" data-act="delete" data-value="on">删除该键</button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn wide" data-act="edit">编辑模式：关</button>
+        </div>
+        <div class="group-title">资源包</div>
+        <button type="button" class="btn wide disabled" disabled title="4 套资源包规划中，版权确认后再开放">资源包 · 筹备中（4 套）</button>
+        <p class="note">编辑模式下可拖动按键，或拖动右下角白点等比缩放。</p>
+      </div>
+
+      <div class="tab-body" data-body="bg">
+        <div class="group-title">内置背景</div>
+        <div class="row wrap">
+          <button type="button" class="btn selected" data-act="preset" data-value="纯黑">纯黑</button>
+          <button type="button" class="btn" data-act="preset" data-value="深蓝渐变">深蓝渐变</button>
+          <button type="button" class="btn" data-act="preset" data-value="网格">网格</button>
+          <button type="button" class="btn" data-act="preset" data-value="霓虹">霓虹</button>
+        </div>
+        <div class="group-title">蒙版色</div>
+        <div class="row swatches" id="swatches"></div>
+        <div class="row hex-row">
+          <input id="hex" type="text" maxlength="7" placeholder="#RRGGBB" autocomplete="off" spellcheck="false" aria-label="蒙版色号">
+          <button type="button" class="btn" data-act="hex-apply">应用</button>
+          <button type="button" class="btn" data-act="hex-none">无</button>
+        </div>
+        <div class="group-title">蒙版不透明度 <span id="maskAlphaVal" class="val">120</span></div>
+        <input id="maskAlpha" class="slider" type="range" min="0" max="255" value="120">
+        <div class="group-title">毛玻璃强度 <span id="blurVal" class="val">0 px</span></div>
+        <input id="blur" class="slider" type="range" min="0" max="24" value="0">
+        <div class="group-title">背景不透明度 <span id="opacityVal" class="val">255</span></div>
+        <input id="opacity" class="slider" type="range" min="0" max="255" value="255">
+        <p class="note">仅内置预设背景，不读取本地图片。</p>
+      </div>
+    </section>
+
+    <div id="rotate-hint" class="rotate-hint hidden">
+      <div class="rotate-box"></div>
+      <p>横屏体验更佳</p>
+    </div>
+  </div>
+</div>
+<script src="js/app.js"></script>
+</body>
+</html>
