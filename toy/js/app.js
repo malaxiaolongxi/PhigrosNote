@@ -16,9 +16,14 @@
   const MIN_SCALE = 0.4, MAX_SCALE = 3.0;
   const FX_FRAME_SIZE = 256, FX_FRAMES = 30, FX_DURATION = 500;
   const FX_NOTE_RATIO = 347 / 247;
-  const FX_TINTS = { '黄': [255, 236, 160, 225], '蓝': [180, 225, 255, 235] };
   const FX_PARTICLE_COLORS = { '黄': [255, 236, 160], '蓝': [180, 225, 255] };
   const FX_PARTICLE_COUNTS = { '黄': 4, '蓝': 3 };
+  // 各贴图可见横条的垂直中心比例，由 scripts/toy_prepare_assets.py 预计算。
+  // 用常量代替 getImageData，避免 file:// 预览时 Canvas 被跨域污染。
+  const CENTER_RATIOS = {
+    'Tap': [0.495000, 0.495000], 'Drag': [0.491667, 0.493750],
+    'Flick': [0.497500, 0.498333]
+  };
   const PLAY = { x: 40, y: 40, w: 1200, h: 640 };
   const STORAGE_KEY = 'phigrosnote.toy.v1';
 
@@ -58,7 +63,6 @@
 
   const imgs = {};      // kind -> { normal: {img,w,h,ratio}, hint: {...} }
   const fxFrames = { '黄': [], '蓝': [] };
-  let audioCtx = null;
   const buffers = {};
   let loaded = false;
   let saveTimer = 0;
@@ -76,27 +80,6 @@
     });
   }
 
-  // 与桌面版 _content_center_ratio 一致：取非透明像素包围盒的垂直中心。
-  function alphaCenterRatio(img) {
-    const c = document.createElement('canvas');
-    c.width = img.naturalWidth;
-    c.height = img.naturalHeight;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(img, 0, 0);
-    const d = g.getImageData(0, 0, c.width, c.height).data;
-    let top = c.height, bottom = -1;
-    for (let y = 0; y < c.height; y++) {
-      for (let x = 0; x < c.width; x++) {
-        if (d[(y * c.width + x) * 4 + 3] > 8) {
-          if (y < top) top = y;
-          bottom = y;
-          break;
-        }
-      }
-    }
-    return bottom >= 0 ? (top + bottom) / (2 * c.height) : 0.5;
-  }
-
   async function loadAssets() {
     const kinds = ['Tap', 'Drag', 'Flick'];
     const pairs = [];
@@ -106,64 +89,49 @@
     }
     const results = await Promise.all(pairs.map(async ([kind, slot, file]) => {
       const img = await loadImage(`assets/${file}`);
-      return [kind, slot, { img, w: img.naturalWidth, h: img.naturalHeight,
-                            ratio: alphaCenterRatio(img) }];
+      const ratio = CENTER_RATIOS[kind][slot === 'hint' ? 1 : 0];
+      return [kind, slot, { img, w: img.naturalWidth, h: img.naturalHeight, ratio }];
     }));
     for (const [kind, slot, data] of results) {
       imgs[kind] = imgs[kind] || {};
       imgs[kind][slot] = data;
     }
-    const raw = await loadImage('assets/fx/phigros_hitfx_raw.png');
-    buildFxFrames(raw);
-    await loadAudio();
+    const sheets = await Promise.all([
+      loadImage('assets/fx/hitfx_yellow.png'),
+      loadImage('assets/fx/hitfx_blue.png')
+    ]);
+    buildFxFrames(sheets[0], sheets[1]);
+    loadAudio();
   }
 
-  function buildFxFrames(raw) {
-    const tmp = document.createElement('canvas');
-    tmp.width = tmp.height = FX_FRAME_SIZE;
-    const g = tmp.getContext('2d', { willReadFrequently: true });
-    for (const [color, tint] of Object.entries(FX_TINTS)) {
+  // 特效图集已离线着色，这里只切帧，不读回像素 —— file:// 预览不会污染 Canvas。
+  function buildFxFrames(yellow, blue) {
+    for (const [color, sheet] of Object.entries({ '黄': yellow, '蓝': blue })) {
       for (let i = 0; i < FX_FRAMES; i++) {
-        g.clearRect(0, 0, FX_FRAME_SIZE, FX_FRAME_SIZE);
-        g.drawImage(raw, 0, i * FX_FRAME_SIZE, FX_FRAME_SIZE, FX_FRAME_SIZE,
-                    0, 0, FX_FRAME_SIZE, FX_FRAME_SIZE);
-        const imageData = g.getImageData(0, 0, FX_FRAME_SIZE, FX_FRAME_SIZE);
-        const d = imageData.data;
-        for (let p = 0; p < d.length; p += 4) {
-          d[p] = d[p] * tint[0] / 255;
-          d[p + 1] = d[p + 1] * tint[1] / 255;
-          d[p + 2] = d[p + 2] * tint[2] / 255;
-          d[p + 3] = d[p + 3] * tint[3] / 255;
-        }
-        g.putImageData(imageData, 0, 0);
         const frame = document.createElement('canvas');
         frame.width = frame.height = FX_FRAME_SIZE;
-        frame.getContext('2d').drawImage(tmp, 0, 0);
+        frame.getContext('2d').drawImage(sheet, 0, i * FX_FRAME_SIZE,
+          FX_FRAME_SIZE, FX_FRAME_SIZE, 0, 0, FX_FRAME_SIZE, FX_FRAME_SIZE);
         fxFrames[color].push(frame);
       }
     }
   }
 
-  async function loadAudio() {
-    const AudioCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtor) return;
-    try { audioCtx = new AudioCtor(); } catch (_) { return; }
-    await Promise.all(Object.entries(AUDIO_FILES).map(async ([key, file]) => {
-      try {
-        const res = await fetch(`assets/audio/${encodeURIComponent(file)}`);
-        if (!res.ok) return;
-        buffers[key] = await audioCtx.decodeAudioData(await res.arrayBuffer());
-      } catch (_) { /* 音效缺失时静默降级，不影响玩法 */ }
-    }));
+  // 用 <audio> 而非 fetch + Web Audio，本地文件直接打开也能听到音效。
+  function loadAudio() {
+    for (const [key, file] of Object.entries(AUDIO_FILES)) {
+      const audio = new Audio(`assets/audio/${encodeURIComponent(file)}`);
+      audio.preload = 'auto';
+      buffers[key] = audio;
+    }
   }
 
   function play(key) {
-    if (!audioCtx || !buffers[key]) return;
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const src = audioCtx.createBufferSource();
-    src.buffer = buffers[key];
-    src.connect(audioCtx.destination);
-    src.start();
+    const base = buffers[key];
+    if (!base) return;
+    const sound = base.cloneNode();
+    sound.addEventListener('ended', () => { sound.src = ''; }, { once: true });
+    sound.play().catch(() => { /* 未获用户手势时静默降级 */ });
   }
 
   // ---------- 按键与判定 ----------

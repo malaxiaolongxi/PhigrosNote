@@ -7,17 +7,19 @@
 把 `toy/` 目录整个作为静态包上传，根目录即 `index.html`。
 
 - `index.html` 约 6 KB，全部资源为独立相对路径文件
-- 整包约 596 KB（官方贴图 + 30 帧特效 + 7 个音效），远低于 Toy 50MB 上限
+- 整包约 1.1 MB（官方贴图 + 两套预着色特效 + 7 个音效），远低于 Toy 50MB 上限
 - 无 exe、无 Python、无后端脚本、无站外链接、无用户上传入口
 
 本地预览：
 
-```bash
-python -m http.server 8765 --directory toy
-# 打开 http://127.0.0.1:8765/
-```
+- 直接打开 `index.html`，或在 WorkBuddy 右侧「网页」预览面板里试玩——素材与音效不再依赖 fetch / 像素读回，本地文件也能正常加载。
+- 也可用 HTTP 方式，与 Toy 容器行为一致：
+  ```bash
+  python -m http.server 8765 --directory toy
+  # 打开 http://127.0.0.1:8765/
+  ```
 
-直接双击 `index.html` 不可用（浏览器会拦截本地 fetch），必须走 HTTP。
+特效图集已按黄/蓝离线着色，按键中心比例以常量写入代码；重建脚本为 `python scripts/toy_prepare_assets.py`。
 
 ## 玩法
 
