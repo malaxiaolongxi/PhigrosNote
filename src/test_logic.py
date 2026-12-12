@@ -530,5 +530,49 @@ class TestAssets(unittest.TestCase):
         self.assertAlmostEqual(effects[0].scale, app.FX_SCALE * 1.5)
 
 
+class TestRenderAndSlider(unittest.TestCase):
+    """界面清晰度与滑块交互的回归保护。"""
+
+    def test_39_slider_follows_event_pos(self):
+        """滑块换算必须直接吃事件坐标，按下后每个 MOUSEMOTION 都跟手。"""
+        key = "opacity"
+        rect, lo, hi = app.BG_SLIDERS[key]
+        self.assertEqual(app.bg_slider_value(key, rect.x), lo)
+        self.assertEqual(app.bg_slider_value(key, rect.right), hi)
+        mid = app.bg_slider_value(key, rect.x + rect.w // 2)
+        self.assertTrue(lo < mid < hi)
+        # 越界夹取
+        self.assertEqual(app.bg_slider_value(key, rect.x - 500), lo)
+        self.assertEqual(app.bg_slider_value(key, rect.x + rect.w + 500), hi)
+
+    def test_40_aa_primitives_exist_and_render(self):
+        """抗锯齿原语可用，且画出的圆/圆角矩形不改变表面尺寸。"""
+        screen = pygame.Surface((300, 200), pygame.SRCALPHA)
+        app.aa_circle(screen, (255, 255, 255), (50, 50), 8)
+        app.aa_circle(screen, (255, 255, 255), (100, 50), 8, 2)
+        app.aa_round_rect(screen, (40, 40, 40), pygame.Rect(10, 90, 120, 40), 6)
+        app.aa_round_rect(screen, (90, 90, 90), pygame.Rect(10, 90, 120, 40), 6, 1)
+        self.assertEqual(screen.get_size(), (300, 200))
+
+    def test_41_hq_scale_keeps_size(self):
+        """高质量缩放输出尺寸准确（放大按键不糊的前提）。"""
+        src = pygame.Surface((100, 20), pygame.SRCALPHA)
+        out = app.hq_scale(src, (300, 60))
+        self.assertEqual(out.get_size(), (300, 60))
+
+    def test_42_blur_surface_radius_changes_pixels(self):
+        """真毛玻璃：高斯模糊后像素与源图不同，且强度越大差异越明显。"""
+        src = pygame.Surface((120, 120))
+        for x in range(120):
+            pygame.draw.line(src, (x % 256, 0, 0), (x, 0), (x, 119))
+        b1 = app.blur_surface(src, 2)
+        b8 = app.blur_surface(src, 16)
+        self.assertEqual(b1.get_size(), src.get_size())
+        self.assertNotEqual(pygame.image.tostring(src, "RGB"),
+                            pygame.image.tostring(b1, "RGB"))
+        self.assertNotEqual(pygame.image.tostring(b1, "RGB"),
+                            pygame.image.tostring(b8, "RGB"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

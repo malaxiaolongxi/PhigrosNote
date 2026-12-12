@@ -1,19 +1,35 @@
 # PhigrosNote
 
-一个 Phigros 风格的**判定键摆盘小工具**：在黑色画布上摆放 Tap / Drag / Flick 判定键，同一水平线自动切换为「双押提示」样式，支持拖动、等比缩放、点击音效与击打特效，可导入官方皮肤资源包。
+一个 Phigros 风格的**判定键摆盘与音效演示工具**：在画布上摆放 Tap / Drag / Flick 判定键，同一水平线自动切换为「双押提示」样式，支持拖动、等比缩放、真实判定音效、击打特效、自定义资源包与自定义背景。
 
-> 仅用于学习、制谱示意、视频封面与整活，非游戏本体。素材版权归 Pigeon Games 所有。
+> 仅用于学习、制谱示意、视频封面与整活，非游戏本体。内置默认素材版权归 Pigeon Games 所有。
 
-## 功能
+## 功能一览
 
-- **三种判定键**：Tap / Drag / Flick，单次批量添加 1–10 个，总量不限
-- **双押提示**：按键按可见横条中轴判定同一水平线，自动切换带黄边的双押贴图
+### 判定键
+- **三种按键**：Tap / Drag / Flick，单次批量添加 1–10 个，总量不限
+- **双押提示**：以按键可见横条中轴判定同一水平线（容差 12px），自动切换带黄边的双押贴图，高亮中心对齐视觉轴而非图片边界
 - **摆放方式**：同一位置 / 随机分布（自动避让重叠）
-- **编辑模式**：拖动移动、右下白点斜向等比缩放（0.4×–3×）
-- **点击反馈**：按键音效 + 30 帧击打特效，特效可设为黄 / 蓝 / 随机，可切换显示在按键前 / 后
-- **点击后删除**：可选打完即移除，方便做连打演示
-- **资源包**：支持导入 PhiPack 格式的 ZIP 或文件夹，自动读取 `info.yml` 的 `hitFx` 网格切帧
-- **窗口**：1440×810（16:9），DPI 感知、自动居中，F11 全屏
+- **编辑模式**：拖动移动、右下白色圆点斜向等比缩放（0.4×–3×），从原始分辨率贴图重采样，放大不糊
+- **命中判定**（编辑模式下不触发）：
+  - Tap：在键上点击一次触发一次
+  - Drag：鼠标按下状态下经过按键持续触发（0.08 秒限频）
+  - Flick：按住向任意方向滑动才触发，一次按下可连续多次滑动；停住约 0.12 秒或反向划动（夹角 >120°）算新的一次滑动
+
+### 视觉与反馈
+- **击打特效**：30 帧特效图集，颜色可选黄 / 蓝 / 随机，层级可切「按键后方 / 按键前方」，可选点击后删除按键
+- **自定义背景**：本地图片（Windows 原生对话框，支持 png/jpg/bmp/webp）、六种适应模式（填充 / 适应 / 拉伸 / 平铺 / 居中 / 跨区）、颜色蒙版（9 预设色 + 6 位色号输入 + 关闭）、真毛玻璃（PIL 高斯模糊 + 提亮提饱和）、三个滑块（蒙版不透明度 / 毛玻璃强度 / 背景不透明度）
+- **配置持久化**：背景与蒙版写入 `Assets/bg_config.json`，下次启动自动恢复；图片被移走时静默回退纯黑
+
+### 资源包
+- 支持 PhiPack / respack 格式的 **ZIP 或文件夹**，一键同步音效、按键贴图、特效、粒子
+- 自动读取 `info.yml` 的 `hitFx` 网格切帧（如 `[8,8]` = 64 帧）
+- 未导入时显示「默认」，随时可切回
+
+### 窗口
+- 1440×810（16:9），DPI 感知、自动居中，F11 全屏
+- 三块独立浮窗：设置 / 添加 / 背景，均为悬停浮出 + 点击常驻，关闭（×）播返回音效
+- 所有按钮、圆点、面板边框统一抗锯齿渲染，文字用显式微软雅黑 TTF，清晰锐利
 
 ## 运行
 
@@ -22,6 +38,8 @@ pip install pygame pillow
 python src/PhigrosNote.py
 ```
 
+首次运行请在同目录准备 `Assets/` 素材文件夹（见下方目录结构）。
+
 ## 打包
 
 ```bash
@@ -29,13 +47,15 @@ cd src
 python -m PyInstaller --noconfirm PhigrosNote.spec
 ```
 
-生成的 exe 会读取同目录下的 `Assets/`（外置素材，不打包进 exe）。
+生成的 exe 会读取同目录下的 `Assets/`（**外置素材，不打包进 exe**）：首次运行时从 exe 内置资源释放 `Assets/` 到 exe 所在目录，之后不再覆盖已有文件。下载解压即玩，无需安装 Python。
 
 ## 目录结构
 
 ```
 PhigrosNote/
-├─ PhigrosNote.exe          # 已打包程序
+├─ PhigrosNote.exe          # 已打包程序（便携版）
+├─ PhigrosNote.zip          # 便携压缩包：PhigrosNote/PhigrosNote.exe
+├─ CHANGELOG.md             # 各版本更新记录
 ├─ Assets/                  # 外置素材
 │  ├─ Tap.png / TapHL.png   # 普通 / 双押提示
 │  ├─ Drag.png / DragHL.png
@@ -44,14 +64,22 @@ PhigrosNote/
 │  ├─ Audio/                # 音效
 │  ├─ FX/                   # 击打特效图集
 │  ├─ Packs/                # 导入的资源包
+│  ├─ bg_config.json        # 背景配置（运行时生成）
 │  └─ icon.png              # 窗口图标
 └─ src/
    ├─ PhigrosNote.py        # 主程序
-   ├─ test_logic.py         # 逻辑测试（35 项）
+   ├─ test_logic.py         # 逻辑回归测试（33 项）
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller 配置
    └─ icon.ico              # exe 图标
 ```
+
+## 快捷键
+
+| 键 | 功能 |
+|---|---|
+| F11 | 切换窗口 / 全屏 |
+| 回车（在色号输入框内） | 应用 6 位色号蒙版 |
 
 ## 测试
 
@@ -60,12 +88,15 @@ cd src
 python -m unittest test_logic test_bug_panel_hover -q
 ```
 
-## 版本
+## 版本与下载
 
-见 [CHANGELOG.md](CHANGELOG.md)。
+- 完整更新记录见 [CHANGELOG.md](CHANGELOG.md)
+- GitHub Releases（含各版本便携包）：https://github.com/malaxiaolongxi/PhigrosNote/releases
+- 最新版直链：https://github.com/malaxiaolongxi/PhigrosNote/releases/latest
 
 ## 素材与致谢
 
-- 判定键、音效、特效：Phigros 官方素材（Pigeon Games）。
-- 图标：Phigros 2.0 前的 phi 标志。
+- 判定键、音效、特效：Phigros 官方素材（Pigeon Games），版权归原权利人所有
+- 窗口 / exe / 任务栏图标：Phigros 2.0 前的 phi 标志
+- 毛玻璃效果参考开源实现 `pygame-PIL-Based-Gaussian-Blur`（PIL `ImageFilter.GaussianBlur` + `ImageEnhance`）
 - 本项目与 Pigeon Games 无关，仅供学习交流，请勿商用

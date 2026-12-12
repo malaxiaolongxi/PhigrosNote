@@ -12,6 +12,61 @@ import time
 import zipfile
 
 import pygame
+import pygame.gfxdraw
+
+# ---------- 抗锯齿绘制原语 ----------
+# pygame.draw.* 默认不开抗锯齿，放大/小圆点会出现明显锯齿。
+# 统一走这里：先画到 4x 离屏 Surface，用 smoothscale 缩回，得到平滑边缘。
+_AA_FACTOR = 4
+_aa_cache: dict = {}
+
+
+def aa_circle(screen, color, center, radius: int, width: int = 0):
+    """抗锯齿圆：width=0 实心，否则为描边宽度。"""
+    radius = max(1, int(radius))
+    d = radius * 2 + 4
+    key = (d, tuple(color), width)
+    surf = _aa_cache.get(key)
+    if surf is None:
+        big = pygame.Surface((d * _AA_FACTOR, d * _AA_FACTOR), pygame.SRCALPHA)
+        c = (d * _AA_FACTOR) // 2
+        r = radius * _AA_FACTOR
+        if width <= 0:
+            pygame.draw.circle(big, color, (c, c), r)
+        else:
+            pygame.draw.circle(big, color, (c, c), r, max(1, width * _AA_FACTOR))
+        surf = pygame.transform.smoothscale(big, (d, d))
+        _aa_cache[key] = surf
+    screen.blit(surf, (int(center[0]) - d // 2, int(center[1]) - d // 2))
+
+
+def aa_round_rect(screen, color, rect, radius: int, width: int = 0):
+    """抗锯齿圆角矩形/边框，替代 pygame.draw.rect 的 border_radius。"""
+    x, y, w, h = rect
+    if w <= 0 or h <= 0:
+        return
+    r = max(0, min(int(radius), w // 2, h // 2))
+    big = pygame.Surface((w * _AA_FACTOR, h * _AA_FACTOR), pygame.SRCALPHA)
+    br = r * _AA_FACTOR
+    bw, bh = w * _AA_FACTOR, h * _AA_FACTOR
+    if width <= 0:
+        pygame.draw.rect(big, color, (0, 0, bw, bh), border_radius=br)
+    else:
+        pygame.draw.rect(big, color, (0, 0, bw, bh), max(1, width * _AA_FACTOR),
+                         border_radius=br)
+    surf = pygame.transform.smoothscale(big, (w, h))
+    screen.blit(surf, (x, y))
+
+
+def aa_text(screen, font, text, color, center=None, topleft=None):
+    """文字保持原生抗锯齿渲染；仅提供统一的对齐入口。"""
+    label = font.render(text, True, color)
+    if center is not None:
+        screen.blit(label, label.get_rect(center=center))
+    elif topleft is not None:
+        screen.blit(label, topleft)
+    return label
+
 
 # ---------- 常量 / 可调参数 ----------
 WINDOW_W, WINDOW_H = 1440, 810   # 16:9，窗口含标题栏后仍完整落在 1080p 屏幕内
@@ -530,13 +585,34 @@ def fit_background(img, size, fit: str):
 
 
 def blur_surface(surf, strength: int):
-    """毛玻璃：先降采样再放大，得到廉价的高斯感模糊。"""
+    """真毛玻璃（frosted glass）：PIL 高斯模糊 + 提亮 + 提饱和。
+
+    旧实现是「降采样再放大」，那只是把图像弄糊，边缘会出块状、失去玻璃质感。
+    这里采用与开源 pygame-PIL GaussianBlur 相同的思路：
+      1) pygame Surface → PIL Image，走 ImageFilter.GaussianBlur 做真高斯卷积；
+      2) ImageEnhance.Brightness / Color 模拟毛玻璃的提亮与颜色渗透；
+      3) 结果转回 pygame Surface。仅强度变化时重算（background_surface 有缓存）。
+    """
     if strength <= 0:
         return surf
-    factor = 1 + int(strength)
-    small = pygame.transform.smoothscale(
-        surf, (max(1, surf.get_width() // factor), max(1, surf.get_height() // factor)))
-    return pygame.transform.smoothscale(small, surf.get_size())
+    try:
+        from PIL import Image, ImageFilter, ImageEnhance
+        size = surf.get_size()
+        raw = pygame.image.tostring(surf, "RGBA")
+        img = Image.frombytes("RGBA", size, raw)
+        radius = max(1, int(strength))
+        img = img.filter(ImageFilter.GaussianBlur(radius=radius))
+        # 毛玻璃质感：略微提亮 + 提饱和，避免糊成灰蒙蒙一片
+        img = ImageEnhance.Brightness(img).enhance(1.06)
+        img = ImageEnhance.Color(img).enhance(1.28)
+        out = pygame.image.fromstring(img.tobytes(), size, "RGBA")
+        return out.convert_alpha() if pygame.display.get_surface() else out
+    except Exception:
+        # PIL 不可用时退回平滑缩放，保证不崩
+        factor = 1 + int(strength)
+        small = pygame.transform.smoothscale(
+            surf, (max(1, surf.get_width() // factor), max(1, surf.get_height() // factor)))
+        return pygame.transform.smoothscale(small, surf.get_size())
 
 
 _BG_CACHE: dict = {"key": None, "surf": None}
@@ -655,8 +731,8 @@ def draw_pack_picker(screen: pygame.Surface, fonts: dict, picker: dict, mouse):
     screen.blit(shade, (0, 0))
 
     r = picker_rect()
-    pygame.draw.rect(screen, (22, 22, 24), r, border_radius=10)
-    pygame.draw.rect(screen, (80, 80, 84), r, 1, border_radius=10)
+    aa_round_rect(screen, (22, 22, 24), r, 10)
+    aa_round_rect(screen, (80, 80, 84), r, 10, 1)
 
     title = fonts["title"].render("选择资源包", True, (255, 255, 255))
     screen.blit(title, (r.left + 16, r.top + 12))
@@ -676,8 +752,8 @@ def draw_pack_picker(screen: pygame.Surface, fonts: dict, picker: dict, mouse):
     list_rect = pygame.Rect(r.left + 12, r.top + PICKER_LIST_TOP,
                             PICKER_W - 24,
                             PICKER_H - PICKER_LIST_TOP - PICKER_LIST_BOTTOM)
-    pygame.draw.rect(screen, (14, 14, 16), list_rect, border_radius=6)
-    pygame.draw.rect(screen, (60, 60, 64), list_rect, 1, border_radius=6)
+    aa_round_rect(screen, (14, 14, 16), list_rect, 6)
+    aa_round_rect(screen, (60, 60, 64), list_rect, 6, 1)
 
     entries = picker["entries"]
     rows = picker_visible_rows()
@@ -690,9 +766,9 @@ def draw_pack_picker(screen: pygame.Surface, fonts: dict, picker: dict, mouse):
         row = pygame.Rect(list_rect.left + 2, list_rect.top + 2 + (i - scroll) * PICKER_ROW_H,
                           list_rect.width - 4, PICKER_ROW_H - 2)
         if i == picker["sel"]:
-            pygame.draw.rect(screen, (48, 92, 140), row, border_radius=4)
+            aa_round_rect(screen, (48, 92, 140), row, 4)
         elif row.collidepoint(mouse):
-            pygame.draw.rect(screen, (34, 34, 38), row, border_radius=4)
+            aa_round_rect(screen, (34, 34, 38), row, 4)
         tag = "[文件夹]" if is_dir else "[压缩包]"
         tag_color = (255, 210, 120) if is_dir else (150, 220, 180)
         screen.blit(fonts["small"].render(tag, True, tag_color),
@@ -816,6 +892,26 @@ def asset_file(kind: str, hint: bool, pack: str | None) -> str:
     return resource_path(os.path.join(ASSET_DIR, FILES[kind][int(hint)]))
 
 
+# 原始分辨率贴图缓存：缩放手柄把按键放大到 660px 时，从 220px 的图再放大会糊。
+# 保留原图，绘制时按目标宽度从原图一次性高质量缩放。
+_RAW_ASSETS: dict = {}
+
+
+def hq_scale(surf: pygame.Surface, size) -> pygame.Surface:
+    """高质量缩放：PIL LANCZOS 保细节，失败退回 pygame.smoothscale。"""
+    if surf.get_size() == tuple(size):
+        return surf
+    try:
+        from PIL import Image
+        raw = pygame.image.tostring(surf, "RGBA")
+        img = Image.frombytes("RGBA", surf.get_size(), raw)
+        img = img.resize(tuple(size), Image.LANCZOS)
+        out = pygame.image.fromstring(img.tobytes(), size, "RGBA")
+        return out.convert_alpha() if pygame.display.get_surface() else out
+    except Exception:
+        return pygame.transform.smoothscale(surf, size)
+
+
 def load_assets(pack: str | None = None) -> dict:
     """返回 kind -> (正常图, 双押图, 统一命中框高度)。两图顶部对齐。"""
     pack = active_pack_dir() if pack is None else pack
@@ -823,10 +919,12 @@ def load_assets(pack: str | None = None) -> dict:
     for kind in KINDS:
         normal = pygame.image.load(asset_file(kind, False, pack)).convert_alpha()
         hint_surf = pygame.image.load(asset_file(kind, True, pack)).convert_alpha()
+        _RAW_ASSETS[(pack, kind, False)] = normal
+        _RAW_ASSETS[(pack, kind, True)] = hint_surf
 
         def scaled(surf):
             h = max(1, round(surf.get_height() * KEY_WIDTH / surf.get_width()))
-            return pygame.transform.smoothscale(surf, (KEY_WIDTH, h))
+            return hq_scale(surf, (KEY_WIDTH, h))
 
         ns, hs = scaled(normal), scaled(hint_surf)
         out[kind] = (ns, hs, max(ns.get_height(), hs.get_height()))
@@ -1092,13 +1190,26 @@ def draw_effects(screen: pygame.Surface, effects: list, fx_frames: dict, now: in
 
 
 def make_fonts() -> dict:
+    """用显式 TTF 文件加载字体：SysFont 按名称匹配在多字体环境下容易退化到点阵字体，
+    中文会出现发虚/锯齿。直接指定微软雅黑文件并开大字号，显示更锐利清晰。"""
+    candidates = [
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "msyh.ttc"),
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "msyhbd.ttc"),
+        os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "simhei.ttf"),
+    ]
+
     def f(size):
-        for name in ("Microsoft YaHei", "Microsoft YaHei UI", "SimHei"):
-            font = pygame.font.SysFont(name, size)
-            if font:
-                return font
-        return pygame.font.Font(None, size)
-    return {"title": f(20), "label": f(17), "small": f(14)}
+        for path in candidates:
+            if os.path.exists(path):
+                try:
+                    return pygame.font.Font(path, size)
+                except Exception:
+                    continue
+        font = pygame.font.SysFont("Microsoft YaHei", size)
+        return font if font else pygame.font.Font(None, size)
+
+    # 字号比旧版略放大：14→16 / 17→19 / 20→23，配合高 DPI 更清晰易读
+    return {"title": f(23), "label": f(19), "small": f(16)}
 
 
 def find_note_at(mouse: tuple[int, int], notes: list[NoteKey]) -> NoteKey | None:
@@ -1156,21 +1267,27 @@ class NoteKey:
 
     def draw(self, screen: pygame.Surface, assets: dict, edit_mode: bool = False):
         base = assets[self.kind][1] if self.hint else assets[self.kind][0]
-        # 只按宽度等比缩放：保留原图宽高比，普通图/双押图顶部对齐不跳动
         w = max(1, self.rect.width)
-        size = (w, max(1, int(round(base.get_height() * w / float(base.get_width())))))
-        key = (self.kind, self.hint, size)
+        # 优先从原始分辨率贴图缩放（放大时不糊）；找不到则退回已缩放的 base
+        raw = None
+        for (pack, kind, hint), surf in _RAW_ASSETS.items():
+            if kind == self.kind and hint == self.hint and surf.get_width() > base.get_width():
+                if raw is None or surf.get_width() > raw.get_width():
+                    raw = surf
+        src = raw if raw is not None else base
+        size = (w, max(1, int(round(src.get_height() * w / float(src.get_width())))))
+        key = (self.kind, self.hint, size, src.get_width())
         if key != self._draw_key:
-            self._draw_surf = (base if size == base.get_size()
-                               else pygame.transform.smoothscale(base, size))
+            self._draw_surf = hq_scale(src, size)
             self._draw_key = key
         screen.blit(self._draw_surf, (self.rect.x, self.rect.y))  # 顶部对齐，切换不跳动
         if edit_mode:
             # 白色实心圆点：半径随按键宽度等比变化，作为可拖动的缩放手柄
             r = handle_radius(self)
             m = r + 3
-            pygame.draw.circle(screen, (255, 255, 255),
-                               (int(self.rect.right - m), int(self.rect.bottom - m)), r)
+            cx, cy = int(self.rect.right - m), int(self.rect.bottom - m)
+            aa_circle(screen, (255, 255, 255), (cx, cy), r)
+            aa_circle(screen, (60, 60, 60), (cx, cy), r, 1)
 
 
 def handle_radius(note: NoteKey) -> int:
@@ -1273,10 +1390,9 @@ def draw_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
                 font: pygame.font.Font, selected: bool = False, hover: bool = False):
     fill = (48, 118, 186) if selected else ((62, 62, 62) if hover else (34, 34, 34))
     border = (130, 200, 255) if selected else (90, 90, 90)
-    pygame.draw.rect(screen, fill, rect, border_radius=6)
-    pygame.draw.rect(screen, border, rect, 1, border_radius=6)
-    label = font.render(text, True, (245, 245, 245))
-    screen.blit(label, label.get_rect(center=rect.center))
+    aa_round_rect(screen, fill, rect, 6)
+    aa_round_rect(screen, border, rect, 6, 1)
+    aa_text(screen, font, text, (245, 245, 245), center=rect.center)
 
 
 def marquee_offset(total_w: int, view_w: int, now: float,
@@ -1305,8 +1421,8 @@ def draw_marquee_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
                         now: float | None = None):
     """按钮文字超宽时横向滚动（裁剪在按钮内），未超宽则居中。"""
     fill = (62, 62, 62) if hover else (34, 34, 34)
-    pygame.draw.rect(screen, fill, rect, border_radius=6)
-    pygame.draw.rect(screen, (90, 90, 90), rect, 1, border_radius=6)
+    aa_round_rect(screen, fill, rect, 6)
+    aa_round_rect(screen, (90, 90, 90), rect, 6, 1)
     label = font.render(text, True, (245, 245, 245))
     inner = rect.inflate(-14, 0)
     if label.get_width() <= inner.width:
@@ -1355,8 +1471,8 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
 def draw_add_panel(screen, fonts, state, mouse):
     """独立的「添加」浮窗：类型、数量、分布、添加、清空。"""
     panel = get_panel_rect("add")
-    pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
-    pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
+    aa_round_rect(screen, (18, 18, 18), panel, 8)
+    aa_round_rect(screen, (70, 70, 70), panel, 8, 1)
     title = fonts["title"].render("添加判定键", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
     draw_button(screen, ADD_BTNS["close"], "×", fonts["small"],
@@ -1386,8 +1502,8 @@ def draw_add_panel(screen, fonts, state, mouse):
 def draw_settings_panel(screen, fonts, state, mouse):
     """设置浮窗：特效色、层级、点击删除、编辑、资源包。"""
     panel = get_panel_rect("settings")
-    pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
-    pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
+    aa_round_rect(screen, (18, 18, 18), panel, 8)
+    aa_round_rect(screen, (70, 70, 70), panel, 8, 1)
     title = fonts["title"].render("设置", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
     draw_button(screen, SETTINGS_BTNS["close"], "×", fonts["small"],
@@ -1496,25 +1612,25 @@ def draw_slider(screen, fonts, key: str, value: int, mouse):
     val = fonts["small"].render(f"{int(value)}{BG_SLIDER_UNITS[key]}", True, (235, 235, 235))
     screen.blit(val, (rect.right - val.get_width(), rect.y - 22))
     hover = rect.inflate(0, 22).collidepoint(mouse)
-    pygame.draw.rect(screen, (58, 58, 58), pygame.Rect(rect.x, rect.y + 4, rect.w, 6),
-                     border_radius=3)
+    track = pygame.Rect(rect.x, rect.y + 4, rect.w, 6)
+    aa_round_rect(screen, (58, 58, 58), track, 3)
     t = (int(value) - lo) / max(1, hi - lo)
     fill_w = int(rect.w * t)
     if fill_w > 0:
-        pygame.draw.rect(screen, (90, 170, 220), pygame.Rect(rect.x, rect.y + 4, fill_w, 6),
-                         border_radius=3)
+        aa_round_rect(screen, (90, 170, 220),
+                      pygame.Rect(rect.x, rect.y + 4, fill_w, 6), 3)
     knob_x = rect.x + fill_w
     radius = 8 if hover else 7
-    pygame.draw.circle(screen, (245, 245, 245), (knob_x, rect.y + 7), radius)
-    pygame.draw.circle(screen, (40, 40, 40), (knob_x, rect.y + 7), radius, 2)
+    aa_circle(screen, (245, 245, 245), (knob_x, rect.y + 7), radius)
+    aa_circle(screen, (40, 40, 40), (knob_x, rect.y + 7), radius, 2)
 
 
 def draw_bg_panel(screen, fonts, state, mouse):
     """背景浮窗：选择图片、适应模式、颜色蒙版（色号）、三个数值滑块。"""
     cfg = state.setdefault("bg", default_bg_config())
     panel = get_panel_rect("bg")
-    pygame.draw.rect(screen, (18, 18, 18), panel, border_radius=8)
-    pygame.draw.rect(screen, (70, 70, 70), panel, 1, border_radius=8)
+    aa_round_rect(screen, (18, 18, 18), panel, 8)
+    aa_round_rect(screen, (70, 70, 70), panel, 8, 1)
     title = fonts["title"].render("背景", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
     draw_button(screen, BG_BTNS["bg_close"], "×", fonts["small"],
@@ -1539,9 +1655,9 @@ def draw_bg_panel(screen, fonts, state, mouse):
         btn = BG_BTNS[f"mask_{i}"]
         active = (cfg.get("mask") is None) if rgb is None else (
             list(rgb) == [int(v) for v in (cfg.get("mask") or [])])
-        pygame.draw.rect(screen, rgb if rgb else (30, 30, 30), btn, border_radius=5)
-        pygame.draw.rect(screen, (255, 255, 255) if active else (90, 90, 90),
-                         btn, 2 if active else 1, border_radius=5)
+        aa_round_rect(screen, rgb if rgb else (30, 30, 30), btn, 5)
+        aa_round_rect(screen, (255, 255, 255) if active else (90, 90, 90),
+                      btn, 5, 2 if active else 1)
         if rgb is None:
             t = fonts["small"].render("无", True, (230, 230, 230))
             screen.blit(t, t.get_rect(center=btn.center))
@@ -1550,9 +1666,9 @@ def draw_bg_panel(screen, fonts, state, mouse):
     color_hex = format_hex(cfg.get("mask"))
     shown = "#" + (hex_text if hex_text is not None else color_hex.lstrip("#"))
     field = BG_BTNS["hex_field"]
-    pygame.draw.rect(screen, (30, 30, 30), field, border_radius=5)
-    pygame.draw.rect(screen, (120, 200, 255) if hex_text is not None else (90, 90, 90),
-                     field, 2 if hex_text is not None else 1, border_radius=5)
+    aa_round_rect(screen, (30, 30, 30), field, 5)
+    aa_round_rect(screen, (120, 200, 255) if hex_text is not None else (90, 90, 90),
+                  field, 5, 2 if hex_text is not None else 1)
     t = fonts["label"].render(shown or "#------", True, (235, 235, 235))
     screen.blit(t, (field.x + 8, field.y + 5))
     if hex_text is not None and (pygame.time.get_ticks() // 500) % 2 == 0:
@@ -1940,20 +2056,19 @@ def main():
                     pass
                 elif handle_note_click(state, notes, mouse, sounds, effects, rng, assets):
                     pass
+            elif event.type == pygame.MOUSEMOTION and state.get("bg_slider"):
+                # 事件驱动跟手：用事件自带坐标，避免帧首 get_pos() 慢一拍
+                key = state["bg_slider"]
+                cfg = state.setdefault("bg", default_bg_config())
+                cfg[key] = bg_slider_value(key, event.pos[0])
+                state["status"] = f"{BG_SLIDER_LABELS[key]}：{cfg[key]}"
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 state["drag"] = None
                 state["resize"] = None
-
-        # 滑块拖动：按住期间实时跟随鼠标，松手落盘
-        if state.get("bg_slider"):
-            key = state["bg_slider"]
-            if pressed:
-                cfg = state.setdefault("bg", default_bg_config())
-                cfg[key] = bg_slider_value(key, mouse[0])
-                state["status"] = f"{BG_SLIDER_LABELS[key]}：{cfg[key]}"
-            else:
-                state["bg_slider"] = None
-                save_bg_config(state.setdefault("bg", default_bg_config()))
+                if state.get("bg_slider"):
+                    # 松手即落盘并释放，不依赖下一帧的 get_pressed() 采样
+                    state["bg_slider"] = None
+                    save_bg_config(state.setdefault("bg", default_bg_config()))
 
         # 按住判定：无论在哪按下，按住移动经过 Drag 持续触发、Flick 滑动触发（每次按下一次）
         if pressed:
