@@ -398,25 +398,32 @@
     }
   }
 
+  // 与桌面版 draw_effects 逐位对齐：所有整数化步骤照搬 pygame 的 int/round，
+  // 否则粒子会因小数坐标被 Canvas 抗锯齿软化，透明度也会差 8 级。
   function drawEffects() {
     const now = performance.now();
     for (const fx of state.effects) {
       const t = clamp((now - fx.start) / FX_DURATION, 0, 1);
       const frames = fxFrames[fx.color];
-      const side = Math.max(1, FX_FRAME_SIZE * fx.scale);
-      const idx = Math.min(frames.length - 1, Math.floor(t * frames.length));
-      if (frames[idx]) ctx.drawImage(frames[idx], fx.x - side / 2, fx.y - side / 2, side, side);
+      if (frames.length) {
+        const frameSide = Math.max(1, Math.round(FX_FRAME_SIZE * fx.scale));
+        const idx = Math.min(frames.length - 1, Math.floor(t * frames.length));
+        if (frames[idx]) {
+          ctx.drawImage(frames[idx], Math.trunc(fx.x - frameSide / 2),
+                        Math.trunc(fx.y - frameSide / 2), frameSide, frameSide);
+        }
+      }
 
-      const alpha = Math.floor(255 * (1 - t) / 8) * 8;
+      const alpha = Math.trunc(Math.round(255 * (1 - t)) / 8) * 8;
       if (alpha <= 0) continue;
       const rgb = FX_PARTICLE_COLORS[fx.color].join(',');
       ctx.fillStyle = `rgba(${rgb},${alpha / 255})`;
-      const r3 = 30 * ((0.2078 * t - 1.6524) * t + 1.6399) * t + 0.4988;
-      const ps = Math.max(1, r3 * fx.scale);
+      const r3 = 30 * (((0.2078 * t - 1.6524) * t + 1.6399) * t + 0.4988);
+      const ps = Math.max(1, Math.round(r3 * fx.scale));
       const spread = 9 * t / (8 * t + 1) * fx.scale;
       for (const pt of fx.particles) {
-        ctx.fillRect(fx.x + pt.r * spread * Math.cos(pt.a) - ps / 2,
-                     fx.y + pt.r * spread * Math.sin(pt.a) - ps / 2, ps, ps);
+        ctx.fillRect(Math.trunc(fx.x + pt.r * spread * Math.cos(pt.a) - ps / 2),
+                     Math.trunc(fx.y + pt.r * spread * Math.sin(pt.a) - ps / 2), ps, ps);
       }
     }
     state.effects = state.effects.filter(fx => now - fx.start < FX_DURATION);
