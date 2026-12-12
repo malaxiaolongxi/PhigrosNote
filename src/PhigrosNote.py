@@ -148,9 +148,9 @@ ADD_BTNS = {
     "tap":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 52,  84, 34),
     "drag":   pygame.Rect(PANEL_X + 110, PANEL_Y + 52,  84, 34),
     "flick":  pygame.Rect(PANEL_X + 204, PANEL_Y + 52,  84, 34),
-    "minus":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 106, 34, 32),
-    "count":  pygame.Rect(PANEL_X + 58,  PANEL_Y + 106, 50, 32),
-    "plus":   pygame.Rect(PANEL_X + 116, PANEL_Y + 106, 34, 32),
+    "minus":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 112, 34, 32),
+    "count":  pygame.Rect(PANEL_X + 58,  PANEL_Y + 112, 50, 32),
+    "plus":   pygame.Rect(PANEL_X + 116, PANEL_Y + 112, 34, 32),
     "same":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 152, 128, 34),
     "random": pygame.Rect(PANEL_X + 154, PANEL_Y + 152, 138, 34),
     "add":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 205, 130, 38),
@@ -1513,10 +1513,11 @@ def draw_add_panel(screen, fonts, state, mouse):
     for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
         draw_button(screen, ADD_BTNS[key], kind, fonts["label"],
                     selected=state["kind"] == kind, hover=ADD_BTNS[key].collidepoint(mouse))
-    label = fonts["label"].render("数量", True, (210, 210, 210))
-    screen.blit(label, (PANEL_X + 16, PANEL_Y + 108))
+    label = fonts["small"].render("数量", True, (210, 210, 210))
+    screen.blit(label, (PANEL_X + 16, PANEL_Y + 88))
     draw_button(screen, ADD_BTNS["minus"], "−", fonts["label"],
                 hover=ADD_BTNS["minus"].collidepoint(mouse))
+    aa_round_box(screen, (34, 34, 34), (90, 90, 90), ADD_BTNS["count"], 6)
     cnt = fonts["label"].render(str(state["count"]), True, (255, 255, 255))
     screen.blit(cnt, cnt.get_rect(center=ADD_BTNS["count"].center))
     draw_button(screen, ADD_BTNS["plus"], "+", fonts["label"],
