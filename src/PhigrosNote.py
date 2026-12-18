@@ -1652,7 +1652,9 @@ def format_hex(mask) -> str:
 
 def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
     """把输入框里的 6 位色号应用为蒙版颜色；格式不对只提示不改动。"""
-    raw = (state.get("hex_edit") or "").strip().lstrip("#")
+    raw = (state.get("hex_edit") or "").strip().lstrip("#").strip()
+    if len(raw) == 3:               # 允许 #abc 这类 3 位简写，展开为 aabbcc
+        raw = "".join(c * 2 for c in raw)
     if len(raw) == 6:
         try:
             rgb = [int(raw[i:i + 2], 16) for i in (0, 2, 4)]
@@ -1689,8 +1691,13 @@ def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) ->
         state["hex_edit"] = state["hex_edit"][:-1]
         return True
     ch = (event.unicode or "").strip()
-    if len(ch) == 1 and ch in "0123456789abcdefABCDEF" and len(state["hex_edit"]) < 6:
-        state["hex_edit"] += ch.upper()
+    current = state["hex_edit"]
+    digits = current[1:] if current.startswith("#") else current
+    if ch == "#" and current == "":     # 允许以 # 开头，也可直接输 6 位
+        state["hex_edit"] = "#"
+        return True
+    if len(ch) == 1 and ch in "0123456789abcdefABCDEF" and len(digits) < 6:
+        state["hex_edit"] = current + ch.upper()
         return True
     return True          # 编辑期间吞掉其他按键，避免触发全局快捷键
 
@@ -1770,7 +1777,8 @@ def draw_bg_panel(screen, fonts, state, mouse):
 
     hex_text = state.get("hex_edit")
     color_hex = format_hex(cfg.get("mask"))
-    shown = "#" + (hex_text if hex_text is not None else color_hex.lstrip("#"))
+    shown = "#" + ((hex_text or "").lstrip("#") if hex_text is not None
+                   else color_hex.lstrip("#"))
     field = BG_BTNS["hex_field"]
     aa_round_box(screen, (30, 30, 30),
                  (120, 200, 255) if hex_text is not None else (90, 90, 90),
@@ -1783,7 +1791,7 @@ def draw_bg_panel(screen, fonts, state, mouse):
                          (caret_x, field.y + field.height - 6), 1)
     draw_button(screen, BG_BTNS["hex_apply"], "应用", fonts["small"],
                 hover=BG_BTNS["hex_apply"].collidepoint(mouse))
-    draw_button(screen, BG_BTNS["hex_none"], "无色", fonts["small"],
+    draw_button(screen, BG_BTNS["hex_none"], "默认", fonts["small"],
                 hover=BG_BTNS["hex_none"].collidepoint(mouse))
 
     # 亮度 / 饱和度 / 颜色 三滑条取自 mask_hsv；无蒙版时仍显示当前色相供调节
@@ -1843,8 +1851,8 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
             commit(f"适应模式：{mode}")
             return True
     if BG_BTNS["hex_field"].collidepoint(mouse):
-        state["hex_edit"] = (format_hex(cfg.get("mask")) or "000000").lstrip("#")[:6]
-        state["status"] = "输入 6 位色号，回车应用"
+        state["hex_edit"] = ""          # 清空后从零输入；预填 6 位会导致按键被“已满”挡住
+        state["status"] = "输入色号（可带 #，6 位或 3 位简写），回车应用"
         play_sound(sounds, "click")
         return True
     if BG_BTNS["hex_apply"].collidepoint(mouse):
@@ -1852,8 +1860,9 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
         return True
     if BG_BTNS["hex_none"].collidepoint(mouse):
         cfg["mask"] = None
+        cfg["mask_hsv"] = list(DEFAULT_MASK_HSV)   # 三滑条同步回默认色相/饱和度/亮度
         state["hex_edit"] = None
-        commit("蒙版：无")
+        commit("蒙版：默认（滑条已复位）")
         return True
     if BG_BTNS["bg_close"].collidepoint(mouse):
         state["hex_edit"] = None

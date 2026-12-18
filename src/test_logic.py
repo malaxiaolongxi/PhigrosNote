@@ -668,6 +668,84 @@ class TestRenderAndSlider(unittest.TestCase):
             "mask_hue", rect2.x + int(rect2.w * 0.75)))
         self.assertNotEqual(app.format_hex(cfg["mask"]), old)
 
+    def test_49_click_hex_field_clears_for_typing(self):
+        """点击色号框应清空进入可输入态（旧行为预填 6 位，按键被“已满”挡住）。"""
+        cfg = app.default_bg_config()
+        cfg["mask"] = [30, 144, 255]
+        state = {"bg": cfg, "hex_edit": None, "status": "", "panel": "bg"}
+        field = app.BG_BTNS["hex_field"]
+        hit = (field.x + field.w // 2, field.y + field.h // 2)
+        self.assertTrue(app.handle_bg_click(state, hit, {}))
+        self.assertEqual(state["hex_edit"], "")
+
+    def test_50_hex_keyboard_input_with_and_without_hash(self):
+        """可逐字输入色号：带 # 或不带 # 都能应用。"""
+        pygame.event.clear()
+        for typed in ("1E90FF", "#1E90FF"):
+            with self.subTest(typed=typed):
+                cfg = app.default_bg_config()
+                state = {"bg": cfg, "hex_edit": "", "status": ""}
+                for ch in typed:
+                    key = getattr(pygame, "K_" + ch.lower(), None) if ch.isalnum() \
+                        else getattr(pygame, "K_HASH", pygame.K_3)
+                    if key is None:
+                        key = pygame.K_1
+                    ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
+                    self.assertTrue(app.handle_hex_key(state, ev, cfg, {}))
+                self.assertEqual(state["hex_edit"], typed)
+                self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+                self.assertEqual(cfg["mask"], [30, 144, 255])
+
+    def test_51_hex_shorthand_and_backspace(self):
+        """3 位简写展开为 6 位；退格可逐字删除（含 #）。"""
+        cfg = app.default_bg_config()
+        state = {"bg": cfg, "hex_edit": "", "status": ""}
+        for ch in "#abc":
+            key = getattr(pygame, "K_" + ch.lower(), pygame.K_3)
+            ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
+            self.assertTrue(app.handle_hex_key(state, ev, cfg, {}))
+        self.assertEqual(state["hex_edit"], "#ABC")
+        self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+        self.assertEqual(app.format_hex(cfg["mask"]), "#AABBCC")
+        state["hex_edit"] = "#A"
+        app.handle_hex_key(state, pygame.event.Event(pygame.KEYDOWN,
+                           key=pygame.K_BACKSPACE), cfg, {})
+        self.assertEqual(state["hex_edit"], "#")
+        app.handle_hex_key(state, pygame.event.Event(pygame.KEYDOWN,
+                           key=pygame.K_BACKSPACE), cfg, {})
+        self.assertEqual(state["hex_edit"], "")
+
+    def test_52_default_button_resets_mask_and_sliders(self):
+        """“默认”按钮：清蒙版并把三条 HSV 滑条复位到默认值。"""
+        cfg = app.default_bg_config()
+        cfg["mask"] = [200, 45, 45]
+        cfg["mask_hsv"] = app.rgb_to_hsv([200, 45, 45])
+        state = {"bg": cfg, "hex_edit": "C82D2D", "status": "", "panel": "bg"}
+        btn = app.BG_BTNS["hex_none"]
+        hit = (btn.x + btn.w // 2, btn.y + btn.h // 2)
+        self.assertTrue(app.handle_bg_click(state, hit, {}))
+        self.assertIsNone(cfg["mask"])
+        self.assertIsNone(state["hex_edit"])
+        for got, want in zip(app.cfg_mask_hsv(cfg), app.DEFAULT_MASK_HSV):
+            self.assertAlmostEqual(got, want, places=4)
+
+    def test_53_typed_hex_moves_all_three_sliders(self):
+        """输入色号并应用后，亮度/饱和度/颜色三条滑条同步到该色号。"""
+        cfg = app.default_bg_config()
+        cfg["mask_hsv"] = list(app.DEFAULT_MASK_HSV)
+        state = {"bg": cfg, "hex_edit": "", "status": ""}
+        for ch in "#1E90FF":
+            key = getattr(pygame, "K_" + ch.lower(), pygame.K_3)
+            ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
+            app.handle_hex_key(state, ev, cfg, {})
+        self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+        expected = app.rgb_to_hsv([30, 144, 255])
+        for got, want in zip(app.cfg_mask_hsv(cfg), expected):
+            self.assertAlmostEqual(got, want, places=4)
+        for key, (idx, div) in app.BG_HSV_SLIDERS.items():
+            drawn = app.cfg_mask_hsv(cfg)[idx] * div
+            self.assertAlmostEqual(drawn, expected[idx] * div, places=3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
