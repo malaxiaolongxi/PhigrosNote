@@ -668,55 +668,67 @@ class TestRenderAndSlider(unittest.TestCase):
             "mask_hue", rect2.x + int(rect2.w * 0.75)))
         self.assertNotEqual(app.format_hex(cfg["mask"]), old)
 
-    def test_49_click_hex_field_clears_for_typing(self):
-        """点击色号框应清空进入可输入态（旧行为预填 6 位，按键被“已满”挡住）。"""
+    @staticmethod
+    def key_event(ch, unicode=""):
+        """构造真实按键事件：物理键码来自字符，unicode 可留空模拟输入法合成态。"""
+        key = getattr(pygame, "K_" + ch.lower())
+        return pygame.event.Event(pygame.KEYDOWN, key=key, unicode=unicode)
+
+    def test_49_click_hex_field_keeps_color_and_replaces_on_first_key(self):
+        """点击色号框保留当前色号不清空；首次按键覆盖整串，不再被“已满”挡住。"""
         cfg = app.default_bg_config()
         cfg["mask"] = [30, 144, 255]
         state = {"bg": cfg, "hex_edit": None, "status": "", "panel": "bg"}
         field = app.BG_BTNS["hex_field"]
         hit = (field.x + field.w // 2, field.y + field.h // 2)
         self.assertTrue(app.handle_bg_click(state, hit, {}))
-        self.assertEqual(state["hex_edit"], "")
+        self.assertEqual(state["hex_edit"], "1E90FF")   # 保留原色号
+        self.assertTrue(state["hex_replace"])
+        # 第一次按键覆盖，之后追加：输入 FF0000 得到纯红
+        for ch in "FF0000":
+            app.handle_hex_key(state, self.key_event(ch), cfg, {})
+        self.assertFalse(state["hex_replace"])
+        self.assertEqual(state["hex_edit"], "FF0000")
+        self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+        self.assertEqual(cfg["mask"], [255, 0, 0])
 
-    def test_50_hex_keyboard_input_with_and_without_hash(self):
-        """可逐字输入色号：带 # 或不带 # 都能应用。"""
-        pygame.event.clear()
-        for typed in ("1E90FF", "#1E90FF"):
+    def test_50_hex_keyboard_input_single_press_uppercase(self):
+        """一次按下即录入并自动大写；event.unicode 为空（输入法合成态）也不漏键。"""
+        for typed in ("1e90ff", "1E90FF"):
             with self.subTest(typed=typed):
                 cfg = app.default_bg_config()
                 state = {"bg": cfg, "hex_edit": "", "status": ""}
                 for ch in typed:
-                    key = getattr(pygame, "K_" + ch.lower(), None) if ch.isalnum() \
-                        else getattr(pygame, "K_HASH", pygame.K_3)
-                    if key is None:
-                        key = pygame.K_1
-                    ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
+                    # 故意不传 unicode：模拟中文输入法下 unicode 为空
+                    ev = pygame.event.Event(pygame.KEYDOWN,
+                                            key=getattr(pygame, "K_" + ch.lower()))
                     self.assertTrue(app.handle_hex_key(state, ev, cfg, {}))
-                self.assertEqual(state["hex_edit"], typed)
+                self.assertEqual(state["hex_edit"], "1E90FF")
                 self.assertTrue(app.apply_hex_mask(state, cfg, {}))
                 self.assertEqual(cfg["mask"], [30, 144, 255])
 
-    def test_51_hex_shorthand_and_backspace(self):
-        """3 位简写展开为 6 位；退格可逐字删除（含 #）。"""
+    def test_51_symbols_not_typed_into_hex_field(self):
+        """符号键（#、- 等）与 G-Z 不键入输入框，避免中文输入法符号污染。"""
         cfg = app.default_bg_config()
         state = {"bg": cfg, "hex_edit": "", "status": ""}
-        for ch in "#abc":
-            key = getattr(pygame, "K_" + ch.lower(), pygame.K_3)
-            ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
+        for key in (getattr(pygame, "K_HASH", pygame.K_3), pygame.K_MINUS,
+                    pygame.K_g, pygame.K_z, pygame.K_SPACE):
+            ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode="#")
             self.assertTrue(app.handle_hex_key(state, ev, cfg, {}))
-        self.assertEqual(state["hex_edit"], "#ABC")
+        self.assertEqual(state["hex_edit"], "")
+        # 3 位简写仍可用（不带 #）
+        for ch in "abc":
+            app.handle_hex_key(state, self.key_event(ch), cfg, {})
+        self.assertEqual(state["hex_edit"], "ABC")
         self.assertTrue(app.apply_hex_mask(state, cfg, {}))
         self.assertEqual(app.format_hex(cfg["mask"]), "#AABBCC")
-        state["hex_edit"] = "#A"
-        app.handle_hex_key(state, pygame.event.Event(pygame.KEYDOWN,
-                           key=pygame.K_BACKSPACE), cfg, {})
-        self.assertEqual(state["hex_edit"], "#")
+        state["hex_edit"] = "A"
         app.handle_hex_key(state, pygame.event.Event(pygame.KEYDOWN,
                            key=pygame.K_BACKSPACE), cfg, {})
         self.assertEqual(state["hex_edit"], "")
 
-    def test_52_default_button_resets_mask_and_sliders(self):
-        """“默认”按钮：清蒙版并把三条 HSV 滑条复位到默认值。"""
+    def test_52_default_button_applies_background_color(self):
+        """“默认”按钮：色号与三条 HSV 滑条都切到默认背景色，不再显示 ∅。"""
         cfg = app.default_bg_config()
         cfg["mask"] = [200, 45, 45]
         cfg["mask_hsv"] = app.rgb_to_hsv([200, 45, 45])
@@ -724,7 +736,9 @@ class TestRenderAndSlider(unittest.TestCase):
         btn = app.BG_BTNS["hex_none"]
         hit = (btn.x + btn.w // 2, btn.y + btn.h // 2)
         self.assertTrue(app.handle_bg_click(state, hit, {}))
-        self.assertIsNone(cfg["mask"])
+        self.assertEqual(cfg["mask"], app.hsv_to_rgb(app.DEFAULT_MASK_HSV))
+        self.assertIsNotNone(cfg["mask"])
+        self.assertEqual(app.format_hex(cfg["mask"]), "#2693FF")
         self.assertIsNone(state["hex_edit"])
         for got, want in zip(app.cfg_mask_hsv(cfg), app.DEFAULT_MASK_HSV):
             self.assertAlmostEqual(got, want, places=4)
@@ -734,10 +748,8 @@ class TestRenderAndSlider(unittest.TestCase):
         cfg = app.default_bg_config()
         cfg["mask_hsv"] = list(app.DEFAULT_MASK_HSV)
         state = {"bg": cfg, "hex_edit": "", "status": ""}
-        for ch in "#1E90FF":
-            key = getattr(pygame, "K_" + ch.lower(), pygame.K_3)
-            ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
-            app.handle_hex_key(state, ev, cfg, {})
+        for ch in "1E90FF":
+            app.handle_hex_key(state, self.key_event(ch), cfg, {})
         self.assertTrue(app.apply_hex_mask(state, cfg, {}))
         expected = app.rgb_to_hsv([30, 144, 255])
         for got, want in zip(app.cfg_mask_hsv(cfg), expected):

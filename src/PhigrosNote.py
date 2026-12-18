@@ -1739,6 +1739,51 @@ def format_hex(mask) -> str:
     return "#{:02X}{:02X}{:02X}".format(*[int(v) & 255 for v in mask])
 
 
+# 键盘按键 -> 十六进制字符。中文输入法合成期间 event.unicode 为空，
+# 只有物理键码稳定可用，因此以 event.key 为主映射，保证一次按下即录入。
+_HEX_KEY_CHARS = {}
+for _n in range(10):
+    _HEX_KEY_CHARS[getattr(pygame, f"K_{_n}")] = str(_n)
+    _HEX_KEY_CHARS[getattr(pygame, f"K_KP{_n}")] = str(_n)   # 小键盘数字
+for _c in "abcdef":
+    _HEX_KEY_CHARS[getattr(pygame, f"K_{_c}")] = _c.upper()
+
+
+def hex_char_from_key(event) -> str:
+    """优先按物理键码取大写十六进制字符；非十六进制/符号一律返回空串。
+
+    这样中文输入法合成态、大小写状态、Shift 都不会漏掉首次按键，
+    且符号键（如 #）不会被键入输入框。
+    """
+    ch = _HEX_KEY_CHARS.get(getattr(event, "key", None))
+    if ch:
+        return ch
+    # 兜底：键码没映射上时只接受合法的单个十六进制字符，并强制大写
+    uni = (getattr(event, "unicode", "") or "").strip()
+    return uni.upper() if len(uni) == 1 and uni in "0123456789abcdefABCDEF" else ""
+
+
+# 输入法锁定：编辑色号时停掉 SDL 文本输入（IME 合成会吞掉字母键），
+# 让每个按键都直接产生 KEYDOWN + 物理键码；退出编辑时恢复。
+# 即使该 API 不可用，下面的物理键码映射也能保证一次按下即录入。
+_IME_LOCK_ACTIVE = False
+
+
+def set_hex_ime_lock(lock: bool):
+    """色号输入框获得焦点时关闭中文输入法合成，失焦时恢复。"""
+    global _IME_LOCK_ACTIVE
+    if lock == _IME_LOCK_ACTIVE:
+        return
+    try:
+        if lock:
+            pygame.event.stop_text_input()   # 等价于 SDL_StopTextInput，禁用 IME
+        else:
+            pygame.event.start_text_input()
+    except Exception:
+        pass
+    _IME_LOCK_ACTIVE = lock
+
+
 def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
     """把输入框里的 6 位色号应用为蒙版颜色；格式不对只提示不改动。"""
     raw = (state.get("hex_edit") or "").strip().lstrip("#").strip()
@@ -1763,7 +1808,12 @@ def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
 
 
 def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) -> bool:
-    """色号输入框的键盘处理：0-9/a-f 追加、退格删除、回车应用、Esc 取消。"""
+    """色号输入框键盘处理：按物理键码录入大写 0-9/A-F，符号不键入。
+
+    - 一次按下即录入，不依赖 event.unicode（中文输入法合成期为空）。
+    - 点击输入框保留原色号；首次按键覆盖整串，等价于“选中后直接改”。
+    - 退格 / 回车 / Esc 的键码始终有效。
+    """
     if state.get("hex_edit") is None:
         return False
     if event.type != pygame.KEYDOWN:
@@ -1772,6 +1822,7 @@ def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) ->
         apply_hex_mask(state, cfg, sounds)
         return True
     if event.key == pygame.K_ESCAPE:
+        set_hex_ime_lock(False)
         state["hex_edit"] = None
         state["status"] = "已取消色号输入"
         play_sound(sounds, "back")
@@ -1779,16 +1830,18 @@ def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) ->
     if event.key == pygame.K_BACKSPACE:
         state["hex_edit"] = state["hex_edit"][:-1]
         return True
-    ch = (event.unicode or "").strip()
+    ch = hex_char_from_key(event)
+    if not ch:
+        return True          # 符号 / 其他键不键入，同时吞掉避免触发全局快捷键
     current = state["hex_edit"]
+    if state.get("hex_replace"):         # 首次按键覆盖保留的旧色号
+        state["hex_edit"] = ch
+        state["hex_replace"] = False
+        return True
     digits = current[1:] if current.startswith("#") else current
-    if ch == "#" and current == "":     # 允许以 # 开头，也可直接输 6 位
-        state["hex_edit"] = "#"
-        return True
-    if len(ch) == 1 and ch in "0123456789abcdefABCDEF" and len(digits) < 6:
-        state["hex_edit"] = current + ch.upper()
-        return True
-    return True          # 编辑期间吞掉其他按键，避免触发全局快捷键
+    if len(digits) < 6:
+        state["hex_edit"] = current + ch
+    return True
 
 
 def bg_slider_value(key: str, x: int):
@@ -1940,18 +1993,22 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
             commit(f"适应模式：{mode}")
             return True
     if BG_BTNS["hex_field"].collidepoint(mouse):
-        state["hex_edit"] = ""          # 清空后从零输入；预填 6 位会导致按键被“已满”挡住
-        state["status"] = "输入色号（可带 #，6 位或 3 位简写），回车应用"
+        # 保留当前色号不清空；首次按键直接覆盖整串（hex_replace）
+        state["hex_edit"] = format_hex(cfg.get("mask")).lstrip("#")
+        state["hex_replace"] = True
+        set_hex_ime_lock(True)
+        state["status"] = "输入色号：直接键入覆盖（0-9/A-F），回车应用"
         play_sound(sounds, "click")
         return True
     if BG_BTNS["hex_apply"].collidepoint(mouse):
         apply_hex_mask(state, cfg, sounds)
         return True
     if BG_BTNS["hex_none"].collidepoint(mouse):
-        cfg["mask"] = None
-        cfg["mask_hsv"] = list(DEFAULT_MASK_HSV)   # 三滑条同步回默认色相/饱和度/亮度
+        # “默认”= 应用默认背景色（不再是空蒙版 ∅），色号与三条滑条都指向它
+        cfg["mask"] = hsv_to_rgb(DEFAULT_MASK_HSV)
+        cfg["mask_hsv"] = list(DEFAULT_MASK_HSV)
         state["hex_edit"] = None
-        commit("蒙版：默认（滑条已复位）")
+        commit(f"蒙版：默认背景色 {format_hex(cfg['mask'])}")
         return True
     if BG_BTNS["bg_close"].collidepoint(mouse):
         state["hex_edit"] = None
@@ -2256,6 +2313,9 @@ def main():
     while running:
         mouse = pygame.mouse.get_pos()
         now = time.monotonic()
+        # IME 锁定与色号编辑态同步：任何路径退出编辑（应用/取消/切面板/拖滑块）
+        # 都会自动恢复输入法，不必在每个分支重复处理。
+        set_hex_ime_lock(state.get("hex_edit") is not None)
         # 按下/松开的状态转移必须在处理事件之前完成：
         # 否则 MOUSEBUTTONDOWN 里为 Flick 做的 arm 会被这次重置清掉。
         pressed = pygame.mouse.get_pressed()[0]
