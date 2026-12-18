@@ -825,6 +825,52 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertIn(flick, notes)
         self.assertEqual(len(notes), 3)
 
+    def test_58_hex_input_route_when_panel_only_hovered(self):
+        """悬停浮出背景面板（panel 未钉住）时，色号键也必须进输入框。"""
+        cfg = app.default_bg_config()
+        state = {"bg": cfg, "hex_edit": "", "status": "",
+                 "panel": None, "panel_name": "bg"}   # 未点顶部按钮：panel 为 None
+        for ch in "1E90FF":
+            key = getattr(pygame, "K_" + ch.lower())
+            ev = pygame.event.Event(pygame.KEYDOWN, key=key, unicode=ch)
+            # 复刻主循环的事件路由条件
+            routed = (state.get("hex_edit") is not None and (
+                state.get("panel_name") == "bg" or state.get("panel") == "bg"))
+            self.assertTrue(routed, f"字符 {ch} 未路由到色号输入")
+            self.assertTrue(app.handle_hex_key(state, ev, cfg, {}))
+        self.assertEqual(state["hex_edit"], "1E90FF")
+        self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+        self.assertEqual(cfg["mask"], [30, 144, 255])
+
+    def test_59_hue_slider_ends_at_359(self):
+        """色相滑条上限 359：拖到最右不因 360%360 跳回 0。"""
+        rect, lo, hi = app.BG_SLIDERS["mask_hue"]
+        self.assertEqual((lo, hi), (0, 359))
+        self.assertEqual(app.bg_slider_value("mask_hue", rect.right + 50), 359)
+        cfg = app.default_bg_config()
+        app.apply_mask_hsv(cfg, "mask_hue", app.bg_slider_value("mask_hue", rect.right))
+        self.assertAlmostEqual(app.cfg_mask_hsv(cfg)[0], 359.0, places=4)
+
+    def test_60_dev_mode_toggle_by_ten_count_taps(self):
+        """连点数量框 10 次切换开发者模式，9 次不触发。"""
+        state = {"count": 1, "kind": "Tap", "mode": "random", "status": "",
+                 "dev_mode": False, "dev_taps": 0, "dev_tap_at": 0.0}
+        btn = app.ADD_BTNS["count"]
+        hit = (btn.x + btn.w // 2, btn.y + btn.h // 2)
+        assets = app.load_assets()
+        rng = random.Random(1)
+        for _ in range(9):
+            self.assertTrue(app.handle_add_click(state, hit, [], assets, rng, {}))
+            self.assertFalse(state["dev_mode"])
+            self.assertEqual(state["count"], 1)   # 数字框本身不改变数量
+        app.handle_add_click(state, hit, [], assets, rng, {})
+        self.assertTrue(state["dev_mode"])
+        self.assertIn("开发者模式：开启", state["status"])
+        for _ in range(10):
+            app.handle_add_click(state, hit, [], assets, rng, {})
+        self.assertFalse(state["dev_mode"])
+        self.assertIn("开发者模式：关闭", state["status"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

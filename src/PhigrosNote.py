@@ -198,7 +198,7 @@ for _i, _m in enumerate(BG_FIT_MODES):
 BG_SLIDERS = {
     "mask_bright": (pygame.Rect(PANEL_X + 16, PANEL_Y + 264, 278, 14), 0, 100),
     "mask_sat":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 310, 278, 14), 0, 100),
-    "mask_hue":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 356, 278, 14), 0, 360),
+    "mask_hue":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 356, 278, 14), 0, 359),
     "mask_alpha":  (pygame.Rect(PANEL_X + 16, PANEL_Y + 402, 278, 14), 0, 255),
     "blur":        (pygame.Rect(PANEL_X + 16, PANEL_Y + 448, 278, 14), 0, 24),
     "opacity":     (pygame.Rect(PANEL_X + 16, PANEL_Y + 494, 278, 14), 0, 255),
@@ -711,6 +711,27 @@ def blur_surface(surf, strength):
         return pygame.transform.smoothscale(small, surf.get_size())
 
 _BG_CACHE: dict = {"key": None, "surf": None}
+_DEV_IMAGE_SIZE: dict = {"path": None, "size": None}
+
+
+def dev_image_size(path: str):
+    """调试用原图尺寸：按路径缓存，只读图片头，不每帧读盘。"""
+    if not path:
+        return None
+    if _DEV_IMAGE_SIZE.get("path") == path:
+        return _DEV_IMAGE_SIZE.get("size")
+    size = None
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            size = tuple(im.size)
+    except Exception:
+        try:
+            size = tuple(pygame.image.load(path).get_size())
+        except Exception:
+            size = None
+    _DEV_IMAGE_SIZE.update(path=path, size=size)
+    return size
 
 
 def background_surface(cfg: dict, size, cache: dict | None = None):
@@ -1542,6 +1563,63 @@ def draw_marquee_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
     screen.set_clip(prev_clip)
 
 
+def _dev_text(text: str, font, max_w: int) -> str:
+    """调试面板文本按宽度截断，避免路径过长画出面板。"""
+    if font.size(text)[0] <= max_w:
+        return text
+    while text and font.size(text + "…")[0] > max_w:
+        text = text[:-1]
+    return text + "…"
+
+
+def draw_dev_panel(screen: pygame.Surface, fonts: dict, state: dict,
+                   notes: list, mouse: tuple[int, int], effects: list | None = None):
+    """开发者模式调试面板：仅在开关打开时由主循环调用，关闭时零开销。"""
+    cfg = state.get("bg") or default_bg_config()
+    path = cfg.get("path") or ""
+    orig = dev_image_size(path)
+    surf = background_surface(cfg, screen.get_size())
+    cache_key = _BG_CACHE.get("key")
+    cached = bool(path) and bool(cache_key) and cache_key[0] == path
+    counts = {k: sum(1 for n in notes if n.kind == k) for k in KINDS}
+    hints = sum(1 for n in notes if n.hint)
+    orig_s = f"{orig[0]}x{orig[1]}" if orig else "-"
+    fit_s = f"{surf.get_width()}x{surf.get_height()}" if surf else "-"
+    lines = [
+        ("DEV · 调试信息", (255, 190, 80)),
+        (f"FPS {state.get('fps', 0):.0f}   鼠标 {mouse[0]},{mouse[1]}   "
+         f"窗口 {screen.get_width()}x{screen.get_height()}", None),
+        (f"当前图：{os.path.basename(path) or '无'}", None),
+        (f"路径：{path or '-'}", None),
+        (f"原图：{orig_s}  适配：{fit_s}  适应：{cfg.get('fit')}", None),
+        (f"缓存：{'命中' if cached else '未命中'}  毛玻璃：{cfg.get('blur')}  "
+         f"蒙版：{format_hex(cfg.get('mask'))}", None),
+        (f"蒙版α：{cfg.get('mask_alpha')}  背景α：{cfg.get('opacity')}  "
+         f"HSV：{[round(v, 1) for v in cfg_mask_hsv(cfg)]}", None),
+        (f"按键：{len(notes)}  Tap {counts.get('Tap', 0)} / Drag {counts.get('Drag', 0)}"
+         f" / Flick {counts.get('Flick', 0)}  双押 {hints}", None),
+        (f"添加：{state.get('kind')} x{state.get('count')} {state.get('mode')}  "
+         f"编辑：{'是' if state.get('edit_mode') else '否'}", None),
+        (f"资源包：{state.get('pack_name', '默认')}  特效：{state.get('fx_color')}"
+         f"/{state.get('fx_layer')}  活跃 {len(effects or [])}", None),
+        (f"判定 armed {len(state.get('flick_armed', set()))} / "
+         f"seg {len(state.get('flick_seg', {}))} / drag {len(state.get('drag_last', {}))}  "
+         f"删除：{state.get('delete_on_click')}", None),
+        ("连点数量框 10 次可关闭开发者模式", (150, 150, 160)),
+    ]
+    pad, lh = 10, 17
+    w, h = 420, len(lines) * lh + pad * 2
+    x, y = screen.get_width() - w - 12, screen.get_height() - h - 12
+    overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+    overlay.fill((8, 8, 12, 225))
+    pygame.draw.rect(overlay, (255, 190, 80, 180), overlay.get_rect(), 1)
+    screen.blit(overlay, (x, y))
+    for i, (text, color) in enumerate(lines):
+        t = fonts["small"].render(_dev_text(text, fonts["small"], w - 2 * pad),
+                                  True, color or (210, 210, 215))
+        screen.blit(t, (x + pad, y + pad + i * lh))
+
+
 def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
                fonts: dict, state: dict, mouse: tuple[int, int], panel_visible: bool,
                effects: list | None = None, fx_frames: dict | None = None):
@@ -1611,6 +1689,9 @@ def draw_settings_panel(screen, fonts, state, mouse):
     aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("设置", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
+    if state.get("dev_mode"):          # 关闭时完全不显示，普通界面无感知
+        dev = fonts["small"].render("开发者模式：开启", True, (255, 190, 80))
+        screen.blit(dev, (PANEL_X + 80, PANEL_Y + 14))
     draw_button(screen, SETTINGS_BTNS["close"], "×", fonts["small"],
                 hover=SETTINGS_BTNS["close"].collidepoint(mouse))
 
@@ -1912,6 +1993,19 @@ def handle_add_click(state: dict, mouse: tuple[int, int], notes: list,
         state["count"] = min(MAX_BATCH, state["count"] + 1)
         play_sound(sounds, "click")
         return True
+    if ADD_BTNS["count"].collidepoint(mouse):
+        # 隐藏开关：3 秒内连点数量框 10 次切换开发者模式，不新增可见按钮
+        now = time.monotonic()
+        if now - state.get("dev_tap_at", 0.0) > 3.0:
+            state["dev_taps"] = 0
+        state["dev_tap_at"] = now
+        state["dev_taps"] = state.get("dev_taps", 0) + 1
+        if state["dev_taps"] >= 10:
+            state["dev_taps"] = 0
+            state["dev_mode"] = not state.get("dev_mode", False)
+            state["status"] = f"开发者模式：{'开启' if state['dev_mode'] else '关闭'}"
+            play_sound(sounds, "click")
+        return True
     if ADD_BTNS["same"].collidepoint(mouse):
         state["mode"] = "same"
         play_sound(sounds, "click")
@@ -2154,6 +2248,7 @@ def main():
              "drag": None, "resize": None, "cursor": None,
              "mouse_down": False, "flick_fired": set(), "flick_armed": set(),
              "press_path": 0.0, "drag_last": {}, "flick_seg": {},
+             "dev_mode": False, "dev_taps": 0, "dev_tap_at": 0.0, "fps": 0.0,
              "bg": load_bg_config()}
     rng = random.Random()
     clock = pygame.time.Clock()
@@ -2180,11 +2275,13 @@ def main():
                     state, event, mouse, sounds, resources):
                 continue
             if event.type == pygame.KEYDOWN:
-                if state.get("hex_edit") is not None and state.get("panel") == "bg":
+                if state.get("hex_edit") is not None and (
+                        state.get("panel_name") == "bg" or state.get("panel") == "bg"):
                     if handle_hex_key(state, event, state["bg"], sounds):
                         continue
                 handle_keydown(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                mouse = event.pos   # 用事件自带坐标，避免帧首采样慢一拍导致首次点击落空
                 panel_visible = is_panel_visible(state, mouse, now)
                 if SETTINGS_BTN.collidepoint(mouse):
                     handle_top_button(state, "settings", sounds)
@@ -2262,6 +2359,9 @@ def main():
 
         draw_scene(screen, notes, assets, fonts, state, mouse, panel_visible,
                    effects, fx_frames)
+        state["fps"] = clock.get_fps()
+        if state.get("dev_mode"):
+            draw_dev_panel(screen, fonts, state, notes, mouse, effects)
         pygame.display.flip()
         clock.tick(60)
     pygame.quit()
