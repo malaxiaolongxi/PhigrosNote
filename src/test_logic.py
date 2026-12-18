@@ -573,6 +573,101 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertNotEqual(pygame.image.tostring(b1, "RGB"),
                             pygame.image.tostring(b8, "RGB"))
 
+    def test_43_blur_precision_two_decimals(self):
+        """毛玻璃再精确一位：滑块值保留两位小数，缓存键也能区分 0.01 的差。"""
+        rect, lo, hi = app.BG_SLIDERS["blur"]
+        # 278px 轨道上相邻像素应产生 <=0.1 的变化，证明确实到了小数位
+        v1 = app.bg_slider_value("blur", rect.x + 100)
+        v2 = app.bg_slider_value("blur", rect.x + 101)
+        self.assertIsInstance(v1, float)
+        self.assertLess(abs(v1 - v2), 0.1)
+        self.assertEqual(round(v1, 2), v1)          # 只有两位小数
+        self.assertEqual(app._slider_display("blur", 8.25), "8.25")
+        self.assertEqual(app._slider_display("blur", 8), "8.00")
+
+    def test_44_hsv_rgb_roundtrip(self):
+        """HSV<->RGB 换算闭合，色号与三滑条共用同一份颜色。"""
+        for rgb in ((255, 0, 0), (0, 255, 0), (55, 90, 200), (30, 30, 30)):
+            hsv = app.rgb_to_hsv(rgb)
+            back = app.hsv_to_rgb(hsv)
+            for a, b in zip(rgb, back):
+                self.assertLessEqual(abs(a - b), 1, (rgb, back))
+        self.assertTrue(app.valid_mask_hsv([210.0, 0.85, 1.0]))
+        self.assertFalse(app.valid_mask_hsv([1, 2]))
+        self.assertFalse(app.valid_mask_hsv(None))
+
+    def test_45_mask_hsv_sliders_drive_rgb(self):
+        """亮度/饱和度/颜色三滑条改动会同步 RGB 蒙版；无色时保留色相供调节。"""
+        cfg = app.default_bg_config()
+        # 无蒙版时三滑条仍有起始值
+        self.assertIsNotNone(app.cfg_mask_hsv(cfg))
+        # 拖动颜色滑条 -> 生成蒙版 RGB
+        state = {"bg": cfg}
+        rect, lo, hi = app.BG_SLIDERS["mask_hue"]
+        val = app.bg_slider_value("mask_hue", rect.x + rect.w // 2)  # 约 180°
+        app.apply_mask_hsv(cfg, "mask_hue", val)
+        self.assertIsNotNone(cfg["mask"])
+        self.assertAlmostEqual(cfg["mask_hsv"][0], float(val), delta=0.5)
+        # 亮度=0 -> 纯黑；亮度=100 & 饱和度=0 -> 纯白灰阶
+        app.apply_mask_hsv(cfg, "mask_bright", 0)
+        self.assertEqual(cfg["mask"], [0, 0, 0])
+        app.apply_mask_hsv(cfg, "mask_bright", 100)
+        app.apply_mask_hsv(cfg, "mask_sat", 0)
+        self.assertEqual(cfg["mask"], [255, 255, 255])
+
+    def test_46_hex_and_hsv_two_way_sync(self):
+        """色号应用后三滑条反映该颜色；再调滑条色号输入框取到新值。"""
+        cfg = app.default_bg_config()
+        state = {"bg": cfg, "hex_edit": "1E90FF", "status": ""}
+        self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+        self.assertEqual(cfg["mask"], [30, 144, 255])
+        self.assertEqual(app.format_hex(cfg["mask"]), "#1E90FF")
+        # 色号换算出的 HSV 与 RGB 一致
+        self.assertEqual(app.hsv_to_rgb(app.cfg_mask_hsv(cfg)), [30, 144, 255])
+        # 调亮度滑条后 RGB 变化，色号随之更新
+        app.apply_mask_hsv(cfg, "mask_bright", 50)
+        self.assertNotEqual(cfg["mask"], [30, 144, 255])
+        self.assertNotEqual(app.format_hex(cfg["mask"]), "#1E90FF")
+
+    def test_47_bg_panel_has_six_sliders_and_no_presets(self):
+        """背景面板：亮度/饱和度/颜色/不透明度/毛玻璃/背景透明度六条滑条，预设色块已移除。"""
+        self.assertEqual(set(app.BG_SLIDERS),
+                         {"mask_bright", "mask_sat", "mask_hue",
+                          "mask_alpha", "blur", "opacity"})
+        self.assertEqual(set(app.BG_HSV_SLIDERS),
+                         {"mask_bright", "mask_sat", "mask_hue"})
+        self.assertFalse(any(k.startswith("mask_") and k[5:].isdigit()
+                             for k in app.BG_BTNS))
+        # 全部滑条都能在面板内画出来，不越界
+        state = {"bg": app.default_bg_config(), "status": ""}
+        screen = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        fonts = app.make_fonts()
+        app.draw_bg_panel(screen, fonts, state, (9999, 9999))
+        panel = app.get_panel_rect("bg")
+        for rect, lo, hi in app.BG_SLIDERS.values():
+            self.assertTrue(panel.contains(rect), rect)
+
+    def test_48_slider_drag_syncs_hex_field(self):
+        """拖动滑条时同步色号输入框：退出编辑态，输入框显示最新蒙版色号。"""
+        cfg = app.default_bg_config()
+        state = {"bg": cfg, "hex_edit": "1E90FF", "status": ""}
+        # 正在编辑色号时去拖亮度滑条
+        rect, lo, hi = app.BG_SLIDERS["mask_bright"]
+        hit = (rect.x + rect.w // 2, rect.y + rect.height // 2)
+        self.assertTrue(app.handle_bg_click(state, hit, {}))
+        self.assertIsNone(state["hex_edit"])          # 编辑态已退出
+        self.assertIsNotNone(cfg["mask"])             # 滑条生成了蒙版
+        # 输入框接下来会显示 format_hex(cfg["mask"])，即实时色号
+        shown = app.format_hex(cfg["mask"])
+        self.assertEqual(len(shown), 7)
+        self.assertTrue(shown.startswith("#"))
+        # 再拖颜色滑条，色号跟着变而不是停在旧值
+        old = shown
+        rect2, _, _ = app.BG_SLIDERS["mask_hue"]
+        app.apply_mask_hsv(cfg, "mask_hue", app.bg_slider_value(
+            "mask_hue", rect2.x + int(rect2.w * 0.75)))
+        self.assertNotEqual(app.format_hex(cfg["mask"]), old)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

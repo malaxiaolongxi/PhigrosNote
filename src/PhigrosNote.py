@@ -1,6 +1,7 @@
 """PhigrosNote - 判定键布局与双押提示小工具 (pygame)"""
 from __future__ import annotations
 
+import colorsys
 import json
 import math
 import os
@@ -175,38 +176,42 @@ PANEL_BTNS = {**ADD_BTNS, **SETTINGS_BTNS}
 
 # ---------- 背景面板 ----------
 BG_FIT_MODES = ("填充", "适应", "拉伸", "平铺", "居中", "跨区")
-BG_MASK_PRESETS = (
-    ("无", None), ("黑", (0, 0, 0)), ("白", (255, 255, 255)),
-    ("红", (200, 45, 45)), ("黄", (232, 200, 60)), ("绿", (60, 170, 110)),
-    ("青", (60, 170, 190)), ("蓝", (55, 90, 200)), ("紫", (130, 80, 190)),
-)
+# 蒙版颜色默认色相/饱和度/亮度：h∈[0,360)，s/v∈[0,1]
+DEFAULT_MASK_HSV = (210.0, 0.85, 1.0)
 BG_CONFIG_PATH = os.path.join(ASSET_DIR, "bg_config.json")
 BG_BTNS = {
     "bg_pick":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 50,  194, 34),
     "bg_clear": pygame.Rect(PANEL_X + 216, PANEL_Y + 50,  78, 34),
     "bg_close": pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
-    "hex_field":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 240, 150, 28),
-    "hex_apply":  pygame.Rect(PANEL_X + 172, PANEL_Y + 240, 66, 28),
-    "hex_none":   pygame.Rect(PANEL_X + 244, PANEL_Y + 240, 50, 28),
+    "hex_field":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 206, 150, 28),
+    "hex_apply":  pygame.Rect(PANEL_X + 172, PANEL_Y + 206, 66, 28),
+    "hex_none":   pygame.Rect(PANEL_X + 244, PANEL_Y + 206, 50, 28),
 }
 for _i, _m in enumerate(BG_FIT_MODES):
     BG_BTNS[f"fit_{_i}"] = pygame.Rect(PANEL_X + 16 + (_i % 3) * 96,
                                        PANEL_Y + 110 + (_i // 3) * 36, 90, 32)
-for _i, (_label, _rgb) in enumerate(BG_MASK_PRESETS):
-    BG_BTNS[f"mask_{_i}"] = pygame.Rect(PANEL_X + 16 + _i * 32, PANEL_Y + 202, 30, 28)
 
 # 数值改用滑块：key -> (轨道矩形, 最小值, 最大值)
+# 颜色选择改为「色号 + 亮度/饱和度/颜色」三滑条，移除了原来的 9 个预设色块。
 BG_SLIDERS = {
-    "mask_alpha": (pygame.Rect(PANEL_X + 16, PANEL_Y + 296, 278, 14), 0, 255),
-    "blur":       (pygame.Rect(PANEL_X + 16, PANEL_Y + 342, 278, 14), 0, 24),
-    "opacity":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 388, 278, 14), 0, 255),
+    "mask_bright": (pygame.Rect(PANEL_X + 16, PANEL_Y + 264, 278, 14), 0, 100),
+    "mask_sat":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 310, 278, 14), 0, 100),
+    "mask_hue":    (pygame.Rect(PANEL_X + 16, PANEL_Y + 356, 278, 14), 0, 360),
+    "mask_alpha":  (pygame.Rect(PANEL_X + 16, PANEL_Y + 402, 278, 14), 0, 255),
+    "blur":        (pygame.Rect(PANEL_X + 16, PANEL_Y + 448, 278, 14), 0, 24),
+    "opacity":     (pygame.Rect(PANEL_X + 16, PANEL_Y + 494, 278, 14), 0, 255),
 }
-BG_SLIDER_LABELS = {"mask_alpha": "蒙版不透明度", "blur": "毛玻璃强度",
+# 三个 HSV 滑条改写的通道下标（mask_hsv = [h, s, v]）与归一化除数
+BG_HSV_SLIDERS = {"mask_bright": (2, 100.0), "mask_sat": (1, 100.0),
+                  "mask_hue": (0, 1.0)}
+BG_SLIDER_LABELS = {"mask_bright": "亮度", "mask_sat": "饱和度", "mask_hue": "颜色",
+                    "mask_alpha": "蒙版不透明度", "blur": "毛玻璃强度",
                     "opacity": "背景不透明度"}
-BG_SLIDER_UNITS = {"mask_alpha": "", "blur": " px", "opacity": ""}
+BG_SLIDER_UNITS = {"mask_bright": "%", "mask_sat": "%", "mask_hue": "°",
+                   "mask_alpha": "", "blur": " px", "opacity": ""}
 PANEL_BTNS.update(BG_BTNS)
 
-PANEL_HEIGHTS = {"add": 270, "settings": 400, "bg": 450}
+PANEL_HEIGHTS = {"add": 270, "settings": 400, "bg": 560}
 
 
 def enable_dpi_awareness():
@@ -525,8 +530,54 @@ def _choose_image_native(title: str = "选择背景图片") -> str:
 # ---------- 自定义背景：适应模式 / 蒙版 / 毛玻璃 / 透明度 ----------
 def default_bg_config() -> dict:
     """背景配置默认值：无图片、填充、无蒙版、无毛玻璃、完全不透明。"""
-    return {"path": "", "fit": "填充", "mask": None, "mask_alpha": 110,
+    return {"path": "", "fit": "填充", "mask": None,
+            "mask_hsv": list(DEFAULT_MASK_HSV), "mask_alpha": 110,
             "blur": 0, "opacity": 255}
+
+
+def rgb_to_hsv(mask) -> list:
+    """RGB(0-255) -> HSV：[h(0-360), s(0-1), v(0-1)]。"""
+    h, s, v = colorsys.rgb_to_hsv(mask[0] / 255.0, mask[1] / 255.0, mask[2] / 255.0)
+    return [h * 360.0, s, v]
+
+
+def hsv_to_rgb(hsv) -> list:
+    """HSV -> RGB(0-255)；h 可为任意值（取模），s/v 夹在 [0,1]。"""
+    h, s, v = hsv
+    r, g, b = colorsys.hsv_to_rgb((h % 360) / 360.0,
+                                  max(0.0, min(1.0, s)),
+                                  max(0.0, min(1.0, v)))
+    return [int(round(r * 255)), int(round(g * 255)), int(round(b * 255))]
+
+
+def valid_mask_hsv(value) -> bool:
+    return (isinstance(value, (list, tuple)) and len(value) == 3
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                    for v in value))
+
+
+def cfg_mask_hsv(cfg: dict) -> list:
+    """取当前蒙版 HSV：优先存档值，旧配置/无蒙版时从 RGB 或默认值推导。"""
+    hsv = cfg.get("mask_hsv")
+    if valid_mask_hsv(hsv):
+        return [float(hsv[0]) % 360, max(0.0, min(1.0, float(hsv[1]))),
+                max(0.0, min(1.0, float(hsv[2])))]
+    m = cfg.get("mask")
+    return rgb_to_hsv(m) if m else list(DEFAULT_MASK_HSV)
+
+
+def apply_mask_hsv(cfg: dict, key: str, value):
+    """某个 HSV 滑条变动：改一个通道 -> 同步 RGB 蒙版，使滑条与色号双向一致。"""
+    if key not in BG_HSV_SLIDERS:
+        cfg[key] = value
+        return
+    idx, div = BG_HSV_SLIDERS[key]
+    hsv = cfg_mask_hsv(cfg)
+    hsv[idx] = float(value) / div
+    if idx:                       # s / v 归一化到 [0,1]
+        hsv[idx] = max(0.0, min(1.0, hsv[idx]))
+    cfg["mask_hsv"] = hsv
+    cfg["mask"] = hsv_to_rgb(hsv)
 
 
 def load_bg_config() -> dict:
@@ -545,6 +596,11 @@ def load_bg_config() -> dict:
             cfg["mask"] = None
         else:
             cfg["mask"] = [int(v) & 255 for v in m]
+        # mask_hsv 与 mask 保持一致：无蒙版时保留色相供滑条用；有蒙版但
+        # HSV 损坏/缺失时从 RGB 反推，保证旧存档升级后滑条位置正确。
+        hsv = cfg.get("mask_hsv")
+        if not valid_mask_hsv(hsv):
+            cfg["mask_hsv"] = rgb_to_hsv(m) if cfg["mask"] else list(DEFAULT_MASK_HSV)
     except Exception:
         pass
     return cfg
@@ -661,7 +717,7 @@ def background_surface(cfg: dict, size, cache: dict | None = None):
     path = cfg.get("path") or ""
     if not path:
         return None
-    key = (path, cfg.get("fit"), round(float(cfg.get("blur", 0)), 2), tuple(size))
+    key = (path, cfg.get("fit"), round(float(cfg.get("blur", 0)), 3), tuple(size))
     if cache.get("key") == key and cache.get("surf") is not None:
         return cache["surf"]
     try:
@@ -1604,6 +1660,7 @@ def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
             rgb = None
         if rgb is not None:
             cfg["mask"] = rgb
+            cfg["mask_hsv"] = rgb_to_hsv(rgb)  # 色号与三滑条双向同步
             state["hex_edit"] = None
             state["status"] = f"蒙版色号：{format_hex(rgb)}"
             save_bg_config(cfg)
@@ -1641,20 +1698,20 @@ def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) ->
 def bg_slider_value(key: str, x: int):
     """把鼠标横坐标换算成滑块数值（自动夹在范围内）。
 
-    blur 用浮点（精度 0.1）实现顺滑过渡，界面仍显示整数；其余为整数。
+    blur 用浮点（精度 0.01，再往后精确一位）实现顺滑过渡；其余为整数。
     """
     rect, lo, hi = BG_SLIDERS[key]
     t = (x - rect.x) / max(1, rect.w)
     val = lo + max(0.0, min(1.0, t)) * (hi - lo)
     if key == "blur":
-        return round(val, 1)
+        return round(val, 2)
     return int(round(val))
 
 
 def _slider_display(key: str, value) -> str:
-    """滑块数值的界面文本：blur 显示整数，其余原样。"""
+    """滑块数值的界面文本：blur 显示两位小数，其余整数。"""
     if key == "blur":
-        return str(int(round(float(value))))
+        return f"{float(value):.2f}"
     return str(int(value))
 
 
@@ -1668,7 +1725,7 @@ def draw_slider(screen, fonts, key: str, value: int, mouse):
     hover = rect.inflate(0, 22).collidepoint(mouse)
     track = pygame.Rect(rect.x, rect.y + 4, rect.w, 6)
     aa_round_rect(screen, (58, 58, 58), track, 3)
-    t = (int(value) - lo) / max(1, hi - lo)
+    t = (float(value) - lo) / max(1, hi - lo)
     fill_w = int(rect.w * t)
     if fill_w > 0:
         aa_round_rect(screen, (90, 170, 220),
@@ -1680,7 +1737,7 @@ def draw_slider(screen, fonts, key: str, value: int, mouse):
 
 
 def draw_bg_panel(screen, fonts, state, mouse):
-    """背景浮窗：选择图片、适应模式、颜色蒙版（色号）、三个数值滑块。"""
+    """背景浮窗：图片、适应模式、蒙版颜色（色号 + 亮度/饱和度/颜色）、三条数值滑块。"""
     cfg = state.setdefault("bg", default_bg_config())
     panel = get_panel_rect("bg")
     aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
@@ -1702,18 +1759,14 @@ def draw_bg_panel(screen, fonts, state, mouse):
                     selected=cfg.get("fit", "填充") == mode,
                     hover=BG_BTNS[f"fit_{i}"].collidepoint(mouse))
 
-    screen.blit(fonts["small"].render("蒙版颜色（色号 6 位十六进制）", True, (205, 205, 205)),
+    screen.blit(fonts["small"].render("蒙版颜色（色号 / 下方三滑条）", True, (205, 205, 205)),
                 (PANEL_X + 16, PANEL_Y + 182))
-    for i, (label, rgb) in enumerate(BG_MASK_PRESETS):
-        btn = BG_BTNS[f"mask_{i}"]
-        active = (cfg.get("mask") is None) if rgb is None else (
-            list(rgb) == [int(v) for v in (cfg.get("mask") or [])])
-        aa_round_box(screen, rgb if rgb else (30, 30, 30),
-                     (255, 255, 255) if active else (90, 90, 90),
-                     btn, 5, 2 if active else 1)
-        if rgb is None:
-            t = fonts["small"].render("无", True, (230, 230, 230))
-            screen.blit(t, t.get_rect(center=btn.center))
+    # 当前颜色预览块：无蒙版时画深灰，避免误导用户以为还有蒙版
+    preview = pygame.Rect(PANEL_X + 245, PANEL_Y + 182, 49, 20)
+    hsv = cfg_mask_hsv(cfg)
+    no_mask = cfg.get("mask") is None
+    preview_rgb = (30, 30, 30) if no_mask else tuple(hsv_to_rgb(hsv))
+    aa_round_box(screen, preview_rgb, (90, 90, 90), preview, 4, 1)
 
     hex_text = state.get("hex_edit")
     color_hex = format_hex(cfg.get("mask"))
@@ -1733,11 +1786,15 @@ def draw_bg_panel(screen, fonts, state, mouse):
     draw_button(screen, BG_BTNS["hex_none"], "无色", fonts["small"],
                 hover=BG_BTNS["hex_none"].collidepoint(mouse))
 
+    # 亮度 / 饱和度 / 颜色 三滑条取自 mask_hsv；无蒙版时仍显示当前色相供调节
+    for key in ("mask_bright", "mask_sat", "mask_hue"):
+        idx, div = BG_HSV_SLIDERS[key]
+        draw_slider(screen, fonts, key, hsv[idx] * div, mouse)
     for key in ("mask_alpha", "blur", "opacity"):
-        draw_slider(screen, fonts, key, int(cfg.get(key, 0)), mouse)
+        draw_slider(screen, fonts, key, cfg.get(key, 0), mouse)
 
     status = fonts["small"].render(state.get("status", ""), True, (150, 220, 180))
-    screen.blit(status, (PANEL_X + 16, PANEL_Y + 416))
+    screen.blit(status, (PANEL_X + 16, PANEL_Y + 524))
 
 
 def handle_bg_click(state: dict, mouse: tuple[int, int],
@@ -1753,8 +1810,11 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
     for key, (rect, lo, hi) in BG_SLIDERS.items():
         if rect.inflate(0, 24).collidepoint(mouse):
             state["bg_slider"] = key
-            cfg[key] = bg_slider_value(key, mouse[0])
-            state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, cfg[key])}"
+            val = bg_slider_value(key, mouse[0])
+            apply_mask_hsv(cfg, key, val)
+            state["bg_slider_value"] = val
+            state["hex_edit"] = None   # 退出色号编辑态，输入框显示最新蒙版色号
+            state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, val)}"
             play_sound(sounds, "click")
             return True
     if BG_BTNS["bg_pick"].collidepoint(mouse):
@@ -1781,12 +1841,6 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
         if BG_BTNS[f"fit_{i}"].collidepoint(mouse):
             cfg["fit"] = mode
             commit(f"适应模式：{mode}")
-            return True
-    for i, (label, rgb) in enumerate(BG_MASK_PRESETS):
-        if BG_BTNS[f"mask_{i}"].collidepoint(mouse):
-            cfg["mask"] = None if rgb is None else list(rgb)
-            state["hex_edit"] = None
-            commit("蒙版：无" if rgb is None else f"蒙版：{label}")
             return True
     if BG_BTNS["hex_field"].collidepoint(mouse):
         state["hex_edit"] = (format_hex(cfg.get("mask")) or "000000").lstrip("#")[:6]
@@ -2113,8 +2167,11 @@ def main():
                 # 事件驱动跟手：用事件自带坐标，避免帧首 get_pos() 慢一拍
                 key = state["bg_slider"]
                 cfg = state.setdefault("bg", default_bg_config())
-                cfg[key] = bg_slider_value(key, event.pos[0])
-                state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, cfg[key])}"
+                val = bg_slider_value(key, event.pos[0])
+                apply_mask_hsv(cfg, key, val)
+                state["bg_slider_value"] = val
+                state["hex_edit"] = None   # 拖动中同样刷新输入框色号
+                state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, val)}"
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 state["drag"] = None
                 state["resize"] = None
