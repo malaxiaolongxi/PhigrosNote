@@ -127,6 +127,8 @@ SETTINGS_BTN = pygame.Rect(20, 16, 90, 34)
 ADD_BTN = pygame.Rect(120, 16, 90, 34)
 BG_BTN = pygame.Rect(220, 16, 90, 34)
 PLAY_AREA = pygame.Rect(340, 90, WINDOW_W - 360, WINDOW_H - 130)
+# 随机分布用整窗可用区：PLAY_AREA 只用于“同一位置”居中，随机时左侧也应能落键
+RANDOM_AREA = pygame.Rect(8, 80, WINDOW_W - 16, WINDOW_H - 96)
 KINDS = ("Tap", "Drag", "Flick")
 FILES = {
     # 内置默认素材；导入资源包后由包内同名/官皮命名文件覆盖。
@@ -1407,18 +1409,24 @@ def random_note_rect(kind: str, assets: dict, rng: random.Random,
                      occupied: list[pygame.Rect], attempts: int = 400) -> pygame.Rect:
     """随机放置：优先无重叠(带6px间距)；空间不足时允许重叠。"""
     w, h = KEY_WIDTH, assets[kind][2]
-    x0 = max(0, PLAY_AREA.x)
-    y0 = max(0, PLAY_AREA.y)
-    x1 = max(x0, min(WINDOW_W, PLAY_AREA.right) - w)
-    y1 = max(y0, min(WINDOW_H, PLAY_AREA.bottom) - h)
-    fallback = None
+    x0 = max(0, RANDOM_AREA.x)
+    y0 = max(0, RANDOM_AREA.y)
+    x1 = max(x0, min(WINDOW_W, RANDOM_AREA.right) - w)
+    y1 = max(y0, min(WINDOW_H, RANDOM_AREA.bottom) - h)
+    best, best_overlap = None, None
     for _ in range(attempts):
         r = pygame.Rect(rng.randint(x0, x1), rng.randint(y0, y1), w, h)
-        if fallback is None:
-            fallback = r
-        if all(not r.inflate(12, 12).colliderect(o) for o in occupied):
+        pad = r.inflate(12, 12)
+        if all(not pad.colliderect(o) for o in occupied):
             return r
-    return fallback  # 试满仍无空位 -> 允许重叠
+        # 试满仍无空位：挑与已有键重叠最少的采样点，避免新键全堆在同一处
+        overlap = 0
+        for o in occupied:
+            c = pad.clip(o)
+            overlap += c.width * c.height
+        if best_overlap is None or overlap < best_overlap:
+            best, best_overlap = r, overlap
+    return best
 
 
 def add_notes(notes: list[NoteKey], kind: str, count: int, mode: str,
@@ -2068,6 +2076,7 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
     state["press_path"] = state.get("press_path", 0.0) + dist
     armed = state.setdefault("flick_armed", set())
     segs = state.setdefault("flick_seg", {})
+    to_remove = []          # 不在遍历中改列表，触发后统一移除
     for note in notes:
         if note.kind == "Drag":
             if not note.rect.collidepoint(mouse):
@@ -2078,6 +2087,8 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
                 play_sound(sounds, "Drag")
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
+                if state.get("delete_on_click", False):
+                    to_remove.append(note)
         elif note.kind == "Flick":
             # 指针当前在按键上，或按下时就落在这个按键上（划出去也算）
             if not (note.rect.collidepoint(mouse) or id(note) in armed):
@@ -2102,6 +2113,20 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
                 play_sound(sounds, "Flick")
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
+                if state.get("delete_on_click", False):
+                    to_remove.append(note)
+
+    if to_remove:
+        for note in to_remove:
+            if note in notes:
+                notes.remove(note)
+            nid = id(note)
+            state.get("drag_last", {}).pop(nid, None)
+            segs.pop(nid, None)
+            armed.discard(nid)
+            state.get("flick_fired", set()).discard(nid)
+        kinds = "、".join(sorted({n.kind for n in to_remove}))
+        state["status"] = f"已击打并移除 {kinds} · 当前共 {len(notes)} 个"
 
 
 def main():

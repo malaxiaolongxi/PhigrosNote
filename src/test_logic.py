@@ -53,7 +53,7 @@ class TestAssets(unittest.TestCase):
                 self.assertFalse(notes[i].rect.colliderect(notes[j].rect),
                                  f"overlap between note {i} and {j}")
         for n in notes:
-            self.assertTrue(app.PLAY_AREA.contains(n.rect))
+            self.assertTrue(app.RANDOM_AREA.contains(n.rect))
 
     def test_05_same_position(self):
         notes = []
@@ -745,6 +745,85 @@ class TestRenderAndSlider(unittest.TestCase):
         for key, (idx, div) in app.BG_HSV_SLIDERS.items():
             drawn = app.cfg_mask_hsv(cfg)[idx] * div
             self.assertAlmostEqual(drawn, expected[idx] * div, places=3)
+
+    def test_54_random_distribution_covers_full_window(self):
+        """随机分布覆盖整窗可用区：左侧（PLAY_AREA 之外）也能落键。"""
+        notes = []
+        assets = app.load_assets()
+        app.add_notes(notes, "Tap", 10, "random", assets, random.Random(2026))
+        left = [n for n in notes if n.rect.x < app.PLAY_AREA.x]
+        self.assertTrue(left, "随机分布不应被限制在 PLAY_AREA 右侧")
+        for n in notes:
+            self.assertTrue(app.RANDOM_AREA.contains(n.rect))
+
+    def test_55_crowded_random_spreads(self):
+        """空间拥挤时新增按键分散，不堆在同一个采样点。"""
+        notes = []
+        assets = app.load_assets()
+        rng = random.Random(7)
+        for _ in range(8):
+            app.add_notes(notes, "Tap", 10, "random", assets, rng)
+        self.assertEqual(len(notes), 80)
+        xs = {n.rect.x for n in notes[-10:]}
+        self.assertGreater(len(xs), 1, "拥挤时最后一批不应全部落在同一位置")
+
+    def test_56_delete_on_click_all_three_kinds(self):
+        """击打删除对 Tap / Drag / Flick 三种键都生效（旧版仅 Tap 会删）。"""
+        log = []
+        class Recorder:
+            def __init__(self, name): self.name = name
+            def play(self): log.append(self.name)
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        state = {"edit_mode": False, "delete_on_click": True, "flick_fired": set(),
+                 "flick_armed": set(), "flick_seg": {}, "drag_last": {}}
+        # Tap：点击即删
+        tap = app.NoteKey("Tap", pygame.Rect(100, 100, 220, 44))
+        notes = [tap]
+        self.assertTrue(app.handle_note_click(state, notes, (200, 120), sounds))
+        self.assertNotIn(tap, notes)
+        # Drag：按住触发即删
+        drag = app.NoteKey("Drag", pygame.Rect(500, 500, 220, 13))
+        notes = [drag]
+        state["last_mouse"] = (600, 505)
+        app.handle_hold_notes(state, notes, (600, 505), sounds)
+        self.assertNotIn(drag, notes)
+        self.assertEqual(log.count("Drag"), 1)
+        # Flick：滑动触发即删
+        flick = app.NoteKey("Flick", pygame.Rect(800, 500, 220, 44))
+        notes = [flick]
+        state["last_mouse"] = (900, 520)
+        app.handle_note_click(state, notes, (900, 520), sounds)   # 按下 arm
+        for x in (904, 908, 912, 916, 920):
+            state["last_mouse"] = (x - 4, 520)
+            app.handle_hold_notes(state, notes, (x, 520), sounds)
+        self.assertNotIn(flick, notes)
+        self.assertEqual(log.count("Flick"), 1)
+        self.assertIn("已击打并移除", state["status"])
+
+    def test_57_delete_on_click_off_keeps_every_kind(self):
+        """关闭击打删除时，三种键击打后都保留。"""
+        class Recorder:
+            def __init__(self, name): self.name = name
+            def play(self): pass
+        sounds = {k: Recorder(k) for k in app.AUDIO_FILES}
+        state = {"edit_mode": False, "delete_on_click": False, "flick_fired": set(),
+                 "flick_armed": set(), "flick_seg": {}, "drag_last": {}}
+        tap = app.NoteKey("Tap", pygame.Rect(100, 100, 220, 44))
+        drag = app.NoteKey("Drag", pygame.Rect(500, 500, 220, 13))
+        flick = app.NoteKey("Flick", pygame.Rect(800, 500, 220, 44))
+        notes = [tap, drag, flick]
+        app.handle_note_click(state, notes, (200, 120), sounds)
+        self.assertIn(tap, notes)
+        state["last_mouse"] = (600, 505)
+        app.handle_hold_notes(state, notes, (600, 505), sounds)
+        self.assertIn(drag, notes)
+        state["last_mouse"] = (900, 520)
+        app.handle_note_click(state, notes, (900, 520), sounds)
+        for x in (904, 908, 912, 916, 920):
+            state["last_mouse"] = (x - 4, 520)
+            app.handle_hold_notes(state, notes, (x, 520), sounds)
+        self.assertIn(flick, notes)
+        self.assertEqual(len(notes), 3)
 
 
 if __name__ == "__main__":
