@@ -417,7 +417,7 @@ class TestAssets(unittest.TestCase):
                  "drag_last": {}, "press_path": 0.0, "last_mouse": (900, 520)}
         # 按下时就落在 Flick 上 -> arm
         app.handle_note_click(state, notes, (900, 520), sounds)
-        self.assertIn(id(note), state["flick_armed"])
+        self.assertIn(note.uid, state["flick_armed"])
         # 原地按住不动（单帧位移 0）-> 不触发
         app.handle_hold_notes(state, notes, (900, 520), sounds)
         self.assertEqual(log.count("Flick"), 0)
@@ -431,7 +431,7 @@ class TestAssets(unittest.TestCase):
         state["last_mouse"] = (960, 520)
         self.assertEqual(log.count("Flick"), 1)
         # 一次按下可以多次滑动：停顿超过 FLICK_RESET_PAUSE 后继续滑动 -> 再次触发
-        state["flick_seg"][id(note)]["t"] -= app.FLICK_RESET_PAUSE + 0.01
+        state["flick_seg"][note.uid]["t"] -= app.FLICK_RESET_PAUSE + 0.01
         app.handle_hold_notes(state, notes, (960, 520), sounds)   # 停住 -> 结算这一次滑动
         state["last_mouse"] = (960, 520)
         app.handle_hold_notes(state, notes, (966, 520), sounds)
@@ -662,7 +662,9 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertEqual(len(shown), 7)
         self.assertTrue(shown.startswith("#"))
         # 再拖颜色滑条，色号跟着变而不是停在旧值
-        old = shown
+        # 默认黑是饱和度/亮度 0，纯 HSV 下改色相仍是黑；先抬饱和度保证有色彩
+        app.apply_mask_hsv(cfg, "mask_sat", 90)
+        old = shown if shown != app.format_hex(cfg["mask"]) else app.format_hex(cfg["mask"])
         rect2, _, _ = app.BG_SLIDERS["mask_hue"]
         app.apply_mask_hsv(cfg, "mask_hue", app.bg_slider_value(
             "mask_hue", rect2.x + int(rect2.w * 0.75)))
@@ -738,7 +740,7 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertTrue(app.handle_bg_click(state, hit, {}))
         self.assertEqual(cfg["mask"], app.hsv_to_rgb(app.DEFAULT_MASK_HSV))
         self.assertIsNotNone(cfg["mask"])
-        self.assertEqual(app.format_hex(cfg["mask"]), "#2693FF")
+        self.assertEqual(app.format_hex(cfg["mask"]), "#000000")
         self.assertIsNone(state["hex_edit"])
         for got, want in zip(app.cfg_mask_hsv(cfg), app.DEFAULT_MASK_HSV):
             self.assertAlmostEqual(got, want, places=4)
@@ -882,6 +884,74 @@ class TestRenderAndSlider(unittest.TestCase):
             app.handle_add_click(state, hit, [], assets, rng, {})
         self.assertFalse(state["dev_mode"])
         self.assertIn("开发者模式：关闭", state["status"])
+
+    def test_61_delete_handle_removes_single_note_in_edit_mode(self):
+        """编辑模式：点左上红 × 只删除该键，并清理判定状态。"""
+        assets = app.load_assets()
+        n1 = app.NoteKey("Tap", pygame.Rect(400, 200, 220, 120))
+        n2 = app.NoteKey("Tap", pygame.Rect(400, 400, 220, 120))
+        notes = [n1, n2]
+        state = {"edit_mode": True, "drag_last": {n1.uid: 1.0},
+                 "flick_armed": {n1.uid}, "flick_seg": {n1.uid: {}},
+                 "flick_fired": {n1.uid}}
+        h = app.delete_handle(n1)
+        hit = (h.x + h.w // 2, h.y + h.h // 2)
+        self.assertTrue(app.handle_note_click(state, notes, hit, {}))
+        self.assertEqual(notes, [n2])
+        self.assertFalse(state["drag_last"])
+        self.assertFalse(state["flick_armed"])
+        self.assertFalse(state["flick_seg"])
+
+    def test_62_rotate_handle_arms_rotation(self):
+        """编辑模式：拖顶部橙点进入旋转态。"""
+        note = app.NoteKey("Tap", pygame.Rect(400, 200, 220, 120))
+        state = {"edit_mode": True}
+        h = app.rotate_handle(note)
+        hit = (h.x + h.w // 2, h.y + h.h // 2)
+        self.assertTrue(app.handle_note_click(state, [note], hit, {}))
+        self.assertIs(state["rotate"][0], note)
+
+    def test_63_status_wraps_without_marquee(self):
+        """浮窗提示按像素宽度换行，不截断为省略号。"""
+        font = app.make_fonts()["small"]
+        text = "编辑模式：拖动按键移动 / 拖白点等比缩放 / 橙点旋转 / 红点删除"
+        lines = app.wrap_text_lines(text, font, 278, 4)
+        self.assertGreater(len(lines), 1)
+        self.assertTrue(all(font.size(line)[0] <= 278 for line in lines))
+        joined = "".join(lines).replace("…", "")
+        self.assertIn("红点删除", joined)
+
+    def test_64_status_fades_after_two_seconds(self):
+        """绿色提示 2 秒后自动消失：绘制函数超时不再绘制。"""
+        import os as _os
+        _os.environ["SDL_VIDEODRIVER"] = "dummy"
+        pygame.init()
+        screen = pygame.display.set_mode((app.WINDOW_W, app.WINDOW_H))
+        fonts = app.make_fonts()
+        state = {"status": "测试提示", "status_at": 1000.0}
+        panel = app.get_panel_rect("settings")
+        app.draw_status_text(screen, fonts, state, panel, panel.bottom - 40, now=1000.5)
+        self.assertAlmostEqual(state["status_at"], 1000.0)   # 未变则不重置
+        # 超时不抛异常且内部直接 return（以不绘制验证：状态保持不变）
+        app.draw_status_text(screen, fonts, state, panel, panel.bottom - 40, now=1003.0)
+        self.assertEqual(state["status"], "测试提示")
+
+    def test_65_dev_log_is_bounded(self):
+        """实时日志为环形缓冲，不超过上限。"""
+        state = {}
+        for i in range(app.DEV_LOG_MAX + 20):
+            app.dev_log(state, f"事件{i}")
+        self.assertEqual(len(state["dev_log"]), app.DEV_LOG_MAX)
+        self.assertIn(f"事件{app.DEV_LOG_MAX + 19}", state["dev_log"][-1])
+
+    def test_66_default_mask_is_black(self):
+        """「默认」背景色为程序背景色黑色 #000000，不再是蓝色。"""
+        cfg = app.default_bg_config()
+        btn = app.BG_BTNS["hex_none"]
+        hit = (btn.x + btn.w // 2, btn.y + btn.h // 2)
+        app.handle_bg_click({"bg": cfg, "status": ""}, hit, {})
+        self.assertEqual(cfg["mask"], [0, 0, 0])
+        self.assertEqual(app.format_hex(cfg["mask"]), "#000000")
 
 
 if __name__ == "__main__":

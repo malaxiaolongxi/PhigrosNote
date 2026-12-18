@@ -171,6 +171,7 @@ SETTINGS_BTNS = {
     "edit":      pygame.Rect(PANEL_X + 16,  PANEL_Y + 252, 130, 34),
     "pack":      pygame.Rect(PANEL_X + 16,  PANEL_Y + 300, 194, 34),
     "default":   pygame.Rect(PANEL_X + 216, PANEL_Y + 300, 78, 34),
+    "dev_off":   pygame.Rect(PANEL_X + 16, PANEL_Y + 336, 278, 30),
     "close":     pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
 }
 # 合并字典，保持旧调用/测试兼容
@@ -178,8 +179,8 @@ PANEL_BTNS = {**ADD_BTNS, **SETTINGS_BTNS}
 
 # ---------- 背景面板 ----------
 BG_FIT_MODES = ("填充", "适应", "拉伸", "平铺", "居中", "跨区")
-# 蒙版颜色默认色相/饱和度/亮度：h∈[0,360)，s/v∈[0,1]
-DEFAULT_MASK_HSV = (210.0, 0.85, 1.0)
+# 蒙版默认色 = 程序背景色黑色（h∈[0,360)，s/v∈[0,1]）
+DEFAULT_MASK_HSV = (0.0, 0.0, 0.0)
 BG_CONFIG_PATH = os.path.join(ASSET_DIR, "bg_config.json")
 BG_BTNS = {
     "bg_pick":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 50,  194, 34),
@@ -213,7 +214,11 @@ BG_SLIDER_UNITS = {"mask_bright": "%", "mask_sat": "%", "mask_hue": "°",
                    "mask_alpha": "", "blur": " px", "opacity": ""}
 PANEL_BTNS.update(BG_BTNS)
 
-PANEL_HEIGHTS = {"add": 270, "settings": 400, "bg": 560}
+# 浮窗高度留出底部绿色提示的空间（提示按宽度换行，最多 4 行，不再走马灯）
+PANEL_HEIGHTS = {"add": 340, "settings": 500, "bg": 610}
+STATUS_FADE_SEC = 2.0          # 绿色提示显示时长，超时自动消失
+STATUS_LINE_H = 18
+STATUS_MAX_LINES = 4
 
 
 def enable_dpi_awareness():
@@ -1381,13 +1386,22 @@ def is_panel_visible(state: dict, mouse: tuple[int, int], now: float) -> bool:
     return visible_panel(state, mouse, now) is not None
 
 
+_NOTE_UID = 0          # 单调递增的唯一 id，避免 Python 复用 id() 造成判定状态串键
+
+
 class NoteKey:
     def __init__(self, kind: str, rect: pygame.Rect):
+        global _NOTE_UID
+        _NOTE_UID += 1
+        self.uid = _NOTE_UID
         self.kind = kind
         self.rect = rect
         self.hint = False
+        self.rotation = 0.0        # 编辑模式旋转角度（度），可无限累加
         self._draw_key = None
         self._draw_surf = None
+        self._rot_key = None
+        self._rot_surf = None
 
     def draw(self, screen: pygame.Surface, assets: dict, edit_mode: bool = False):
         base = assets[self.kind][1] if self.hint else assets[self.kind][0]
@@ -1404,13 +1418,28 @@ class NoteKey:
         if key != self._draw_key:
             self._draw_surf = hq_scale(src, size)
             self._draw_key = key
-        screen.blit(self._draw_surf, (self.rect.x, self.rect.y))  # 顶部对齐，切换不跳动
+        surf = self._draw_surf
+        # 旋转：整度缓存，绕图中心旋转后居中贴回，逐度过渡足够丝滑
+        if self.rotation:
+            deg = int(round(self.rotation)) % 360
+            if self._rot_key != (key, deg):
+                self._rot_surf = pygame.transform.rotate(surf, deg)
+                self._rot_key = (key, deg)
+            surf = self._rot_surf
+        center = (self.rect.x + size[0] / 2.0, self.rect.y + size[1] / 2.0)
+        screen.blit(surf, (int(round(center[0] - surf.get_width() / 2.0)),
+                           int(round(center[1] - surf.get_height() / 2.0))))
         if edit_mode:
-            # 白色实心圆点：半径随按键宽度等比变化，作为可拖动的缩放手柄
+            # 左上 ×：删除；顶部中间 ⟳：旋转；右下白点：等比缩放
             r = handle_radius(self)
             m = r + 3
-            cx, cy = int(self.rect.right - m), int(self.rect.bottom - m)
-            aa_circle_box(screen, (255, 255, 255), (60, 60, 60), (cx, cy), r)
+            dx, dy = int(self.rect.left + m), int(self.rect.top + m)
+            aa_circle_box(screen, (210, 70, 70), (120, 30, 30), (dx, dy), r)
+            cx0 = int((self.rect.left + self.rect.right) / 2)
+            cy0 = int(self.rect.top + m)
+            aa_circle_box(screen, (255, 190, 80), (120, 80, 20), (cx0, cy0), r)
+            rx, ry = int(self.rect.right - m), int(self.rect.bottom - m)
+            aa_circle_box(screen, (255, 255, 255), (60, 60, 60), (rx, ry), r)
 
 
 def handle_radius(note: NoteKey) -> int:
@@ -1424,6 +1453,31 @@ def resize_handle(note: NoteKey) -> pygame.Rect:
     m = handle_radius(note) + 3
     cx, cy = note.rect.right - m, note.rect.bottom - m
     return pygame.Rect(cx - m, cy - m, 2 * m, 2 * m)
+
+
+def delete_handle(note: NoteKey) -> pygame.Rect:
+    """左上红色 × 手柄：编辑模式下点击删除该键。"""
+    m = handle_radius(note) + 3
+    return pygame.Rect(note.rect.left, note.rect.top, 2 * m, 2 * m)
+
+
+def rotate_handle(note: NoteKey) -> pygame.Rect:
+    """顶部中间橙色 ⟳ 手柄：拖动可无限旋转。"""
+    m = handle_radius(note) + 3
+    cx = int((note.rect.left + note.rect.right) / 2)
+    return pygame.Rect(cx - m, note.rect.top, 2 * m, 2 * m)
+
+
+def rotated_surface_size(note: NoteKey) -> tuple[int, int]:
+    """旋转后图片的实际尺寸（用于居中计算）。"""
+    surf = note._rot_surf if note._rot_key is not None else note._draw_surf
+    return surf.get_size() if surf is not None else (note.rect.width, note.rect.height)
+
+
+def note_center(note: NoteKey) -> tuple[float, float]:
+    """按键视觉中心：以 rect 为准，旋转绕此点进行。"""
+    return (note.rect.x + note.rect.width / 2.0,
+            note.rect.y + note.rect.height / 2.0)
 
 
 def random_note_rect(kind: str, assets: dict, rng: random.Random,
@@ -1563,13 +1617,157 @@ def draw_marquee_button(screen: pygame.Surface, rect: pygame.Rect, text: str,
     screen.set_clip(prev_clip)
 
 
-def _dev_text(text: str, font, max_w: int) -> str:
-    """调试面板文本按宽度截断，避免路径过长画出面板。"""
-    if font.size(text)[0] <= max_w:
-        return text
-    while text and font.size(text + "…")[0] > max_w:
-        text = text[:-1]
-    return text + "…"
+DEV_LOG_MAX = 200
+
+
+def dev_log(state: dict, text: str, level: str = "INFO"):
+    """向开发者模式实时日志追加一条带时间戳的记录（环形缓冲）。"""
+    log = state.setdefault("dev_log", [])
+    stamp = time.strftime("%H:%M:%S")
+    log.append(f"[{stamp}] {level} {text}")
+    if len(log) > DEV_LOG_MAX:
+        del log[:len(log) - DEV_LOG_MAX]
+
+
+def wrap_text_lines(text: str, font, max_w: int, max_lines: int = 4) -> list[str]:
+    """按像素宽度把文本折行（中英文混排均可），用于浮窗底部提示。
+
+    与走马灯相反：这里把长提示完整换行显示，超出 max_lines 时才用末行省略号。
+    """
+    if not text:
+        return []
+    lines: list[str] = []
+    cur = ""
+    for ch in str(text):
+        trial = cur + ch
+        if cur and font.size(trial)[0] > max_w:
+            lines.append(cur)
+            cur = ch
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last = lines[-1]
+        while last and font.size(last + "…")[0] > max_w:
+            last = last[:-1]
+        lines[-1] = last + "…"
+    return lines
+
+
+def draw_status_text(screen, fonts, state: dict, panel: pygame.Rect,
+                     y: int, now: float | None = None):
+    """浮窗底部绿色提示：按面板宽度换行，显示 2 秒后自动消失。"""
+    now = time.monotonic() if now is None else now
+    if "status_at" not in state:      # 直接调用绘制（测试/预览）时默认立即显示
+        state["status_at"] = now
+    if not state.get("status") or now - state.get("status_at", 0.0) > STATUS_FADE_SEC:
+        return
+    font = fonts["small"]
+    lines = wrap_text_lines(state["status"], font, panel.width - 32, STATUS_MAX_LINES)
+    for i, line in enumerate(lines):
+        screen.blit(font.render(line, True, (150, 220, 180)),
+                    (panel.x + 16, y + i * STATUS_LINE_H))
+
+
+class DevWindow:
+    """独立 Windows 调试窗口（SDL2 多窗口）：比主窗口浮层更宽，含实时日志。
+
+    仅开发者模式开启时创建；窗口标题栏 × 关闭时自动关闭开发者模式。
+    """
+
+    WIDTH, HEIGHT = 900, 720
+
+    def __init__(self, font):
+        from pygame._sdl2.video import Window, Renderer, Texture
+        self._Texture = Texture
+        self.window = Window(title="PhigrosNote · 开发者调试", size=(self.WIDTH, self.HEIGHT))
+        self.renderer = Renderer(self.window)
+        self.font = font
+        self.line_h = 19
+        self.pad = 10
+        self.cache: dict[tuple, object] = {}
+
+    def _texture(self, text: str, color):
+        key = (text, color)
+        tex = self.cache.get(key)
+        if tex is None:
+            surf = self.font.render(text, True, color)
+            tex = self._Texture.from_surface(self.renderer, surf)
+            self.cache[key] = tex
+        return tex
+
+    def update(self, lines: list[tuple[str, tuple]]):
+        r = self.renderer
+        r.draw_color = (12, 12, 16, 255)
+        r.clear()
+        y = self.pad
+        for text, color in lines:
+            # 每行按窗口宽度折行，保证长路径/日志完整可见（无省略号）
+            for piece in wrap_text_lines(text, self.font, self.WIDTH - 2 * self.pad,
+                                         max_lines=6):
+                tex = self._texture(piece, color)
+                r.blit(tex, pygame.Rect(self.pad, y, tex.width, tex.height))
+                y += self.line_h
+        r.present()
+
+    def wants_close(self, event) -> bool:
+        return (event.type == pygame.WINDOWCLOSE
+                and getattr(event, "window", None) is self.window)
+
+    def destroy(self):
+        try:
+            for tex in self.cache.values():
+                tex.destroy()
+            self.cache.clear()
+            self.renderer = None
+            self.window.destroy()
+        except Exception:
+            pass
+
+
+def dev_window_lines(state: dict, notes: list, mouse: tuple[int, int],
+                     effects: list | None) -> list[tuple[str, tuple]]:
+    """构造独立调试窗口的显示行：状态信息 + 实时日志。"""
+    cfg = state.get("bg") or default_bg_config()
+    path = cfg.get("path") or ""
+    orig = dev_image_size(path)
+    surf = background_surface(cfg, (WINDOW_W, WINDOW_H))
+    cache_key = _BG_CACHE.get("key")
+    cached = bool(path) and bool(cache_key) and cache_key[0] == path
+    counts = {k: sum(1 for n in notes if n.kind == k) for k in KINDS}
+    hints = sum(1 for n in notes if n.hint)
+    orig_s = f"{orig[0]}x{orig[1]}" if orig else "-"
+    fit_s = f"{surf.get_width()}x{surf.get_height()}" if surf else "-"
+    gold = (255, 190, 80)
+    normal = (205, 210, 215)
+    lines = [
+        ("DEV · 实时调试（关闭此窗口即退出开发者模式）", gold),
+        (f"FPS {state.get('fps', 0):.0f}   鼠标 {mouse[0]},{mouse[1]}   "
+         f"窗口 {WINDOW_W}x{WINDOW_H}", normal),
+        (f"当前图：{os.path.basename(path) or '无'}", normal),
+        (f"路径：{path or '-'}", normal),
+        (f"原图：{orig_s}  适配：{fit_s}  适应：{cfg.get('fit')}", normal),
+        (f"缓存：{'命中' if cached else '未命中'}  毛玻璃：{cfg.get('blur')}  "
+         f"蒙版：{format_hex(cfg.get('mask'))}", normal),
+        (f"蒙版α：{cfg.get('mask_alpha')}  背景α：{cfg.get('opacity')}  "
+         f"HSV：{[round(v, 1) for v in cfg_mask_hsv(cfg)]}", normal),
+        (f"按键：{len(notes)}  Tap {counts.get('Tap', 0)} / Drag {counts.get('Drag', 0)}"
+         f" / Flick {counts.get('Flick', 0)}  双押 {hints}", normal),
+        (f"添加：{state.get('kind')} x{state.get('count')} {state.get('mode')}  "
+         f"编辑：{'是' if state.get('edit_mode') else '否'}", normal),
+        (f"资源包：{state.get('pack_name', '默认')}  特效：{state.get('fx_color')}"
+         f"/{state.get('fx_layer')}  活跃 {len(effects or [])}", normal),
+        (f"判定 armed {len(state.get('flick_armed', set()))} / "
+         f"seg {len(state.get('flick_seg', {}))} / drag {len(state.get('drag_last', {}))}  "
+         f"删除：{state.get('delete_on_click')}", normal),
+        ("── 实时日志 ──", gold),
+    ]
+    log = state.get("dev_log", [])
+    for line in log[-14:]:
+        lines.append((line, normal))
+    return lines
 
 
 def draw_dev_panel(screen: pygame.Surface, fonts: dict, state: dict,
@@ -1681,6 +1879,7 @@ def draw_add_panel(screen, fonts, state, mouse):
                 hover=ADD_BTNS["add"].collidepoint(mouse))
     draw_button(screen, ADD_BTNS["clear"], "清空", fonts["label"],
                 hover=ADD_BTNS["clear"].collidepoint(mouse))
+    draw_status_text(screen, fonts, state, panel, PANEL_Y + 256)
 
 
 def draw_settings_panel(screen, fonts, state, mouse):
@@ -1692,6 +1891,8 @@ def draw_settings_panel(screen, fonts, state, mouse):
     if state.get("dev_mode"):          # 关闭时完全不显示，普通界面无感知
         dev = fonts["small"].render("开发者模式：开启", True, (255, 190, 80))
         screen.blit(dev, (PANEL_X + 80, PANEL_Y + 14))
+        draw_button(screen, SETTINGS_BTNS["dev_off"], "关闭开发者模式", fonts["small"],
+                    hover=SETTINGS_BTNS["dev_off"].collidepoint(mouse))
     draw_button(screen, SETTINGS_BTNS["close"], "×", fonts["small"],
                 hover=SETTINGS_BTNS["close"].collidepoint(mouse))
 
@@ -1726,10 +1927,10 @@ def draw_settings_panel(screen, fonts, state, mouse):
                         fonts["small"], hover=SETTINGS_BTNS["pack"].collidepoint(mouse))
     draw_button(screen, SETTINGS_BTNS["default"], "默认", fonts["small"],
                 hover=SETTINGS_BTNS["default"].collidepoint(mouse))
-    status = fonts["small"].render(state["status"], True, (150, 220, 180))
-    screen.blit(status, (PANEL_X + 16, PANEL_Y + 346))
-    tip = fonts["small"].render("F11 全屏 · 编辑后拖动按键 / 拖白点缩放", True, (130, 130, 130))
-    screen.blit(tip, (PANEL_X + 16, PANEL_Y + 368))
+    tip = fonts["small"].render("F11 全屏 · 拖键移动 / 橙点旋转 / 白点缩放 / 红点删除",
+                                True, (130, 130, 130))
+    screen.blit(tip, (PANEL_X + 16, PANEL_Y + 374))
+    draw_status_text(screen, fonts, state, panel, PANEL_Y + 398)
 
 
 def format_hex(mask) -> str:
@@ -1943,8 +2144,7 @@ def draw_bg_panel(screen, fonts, state, mouse):
     for key in ("mask_alpha", "blur", "opacity"):
         draw_slider(screen, fonts, key, cfg.get(key, 0), mouse)
 
-    status = fonts["small"].render(state.get("status", ""), True, (150, 220, 180))
-    screen.blit(status, (PANEL_X + 16, PANEL_Y + 524))
+    draw_status_text(screen, fonts, state, panel, PANEL_Y + 522)
 
 
 def handle_bg_click(state: dict, mouse: tuple[int, int],
@@ -2061,6 +2261,7 @@ def handle_add_click(state: dict, mouse: tuple[int, int], notes: list,
             state["dev_taps"] = 0
             state["dev_mode"] = not state.get("dev_mode", False)
             state["status"] = f"开发者模式：{'开启' if state['dev_mode'] else '关闭'}"
+            dev_log(state, state["status"], "DEV")
             play_sound(sounds, "click")
         return True
     if ADD_BTNS["same"].collidepoint(mouse):
@@ -2096,6 +2297,12 @@ def handle_settings_panel_click(state: dict, mouse: tuple[int, int],
                                 sounds: dict | None = None,
                                 resources: dict | None = None) -> bool:
     """设置浮窗：特效色 / 层级 / 删除 / 编辑 / 资源包。"""
+    if state.get("dev_mode") and SETTINGS_BTNS["dev_off"].collidepoint(mouse):
+        state["dev_mode"] = False
+        dev_log(state, "开发者模式：关闭")
+        state["status"] = "开发者模式：已关闭"
+        play_sound(sounds, "back")
+        return True
     if SETTINGS_BTNS["pack"].collidepoint(mouse):
         path = _choose_zip_native("选择资源包（仅 .zip）")
         if path:
@@ -2168,6 +2375,15 @@ def handle_top_button(state: dict, name: str, sounds: dict | None):
     play_sound(sounds, "enter")
 
 
+def _cleanup_note_state(state: dict, note: NoteKey):
+    """按键移除后清理所有以 uid 为键的判定状态，防止残留/串键。"""
+    uid = note.uid
+    state.setdefault("flick_armed", set()).discard(uid)
+    state.setdefault("flick_fired", set()).discard(uid)
+    state.get("drag_last", {}).pop(uid, None)
+    state.get("flick_seg", {}).pop(uid, None)
+
+
 def handle_note_click(state: dict, notes: list[NoteKey],
                        mouse: tuple[int, int], sounds: dict | None,
                        effects: list | None = None, rng=None,
@@ -2178,6 +2394,17 @@ def handle_note_click(state: dict, notes: list[NoteKey],
     """
     for note in reversed(notes):
         if state["edit_mode"]:
+            if delete_handle(note).collidepoint(mouse):
+                notes.remove(note)
+                _cleanup_note_state(state, note)
+                state["status"] = f"已删除 {note.kind} · 当前共 {len(notes)} 个"
+                play_sound(sounds, "back")
+                return True
+            if rotate_handle(note).collidepoint(mouse):
+                cx, cy = note_center(note)
+                state["rotate"] = (note, math.degrees(math.atan2(
+                    mouse[1] - cy, mouse[0] - cx)), note.rotation)
+                return True
             if resize_handle(note).collidepoint(mouse):
                 state["resize"] = (note, note.rect.copy(), mouse)
                 return True
@@ -2187,7 +2414,7 @@ def handle_note_click(state: dict, notes: list[NoteKey],
         elif note.rect.collidepoint(mouse):
             # 按下就落在 Flick 上：记为已瞄准，之后划出按键外也照样算滑动
             if note.kind == "Flick":
-                state.setdefault("flick_armed", set()).add(id(note))
+                state.setdefault("flick_armed", set()).add(note.uid)
             # Tap 只在点击时触发一次；Drag/Flick 由按住逻辑 handle_hold_notes 处理
             if note.kind != "Tap":
                 return False
@@ -2196,6 +2423,7 @@ def handle_note_click(state: dict, notes: list[NoteKey],
                 spawn_hit_effect(state, mouse, effects, rng, note, assets)
             if state.get("delete_on_click", False):
                 notes.remove(note)
+                _cleanup_note_state(state, note)
                 state["status"] = f"已击打并移除 {note.kind} · 当前共 {len(notes)} 个"
             return True
     return False
@@ -2232,9 +2460,9 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
         if note.kind == "Drag":
             if not note.rect.collidepoint(mouse):
                 continue
-            last = state.setdefault("drag_last", {}).get(id(note), 0.0)
+            last = state.setdefault("drag_last", {}).get(note.uid, 0.0)
             if now - last >= DRAG_REPEAT_INTERVAL:
-                state["drag_last"][id(note)] = now
+                state["drag_last"][note.uid] = now
                 play_sound(sounds, "Drag")
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
@@ -2242,9 +2470,9 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
                     to_remove.append(note)
         elif note.kind == "Flick":
             # 指针当前在按键上，或按下时就落在这个按键上（划出去也算）
-            if not (note.rect.collidepoint(mouse) or id(note) in armed):
+            if not (note.rect.collidepoint(mouse) or note.uid in armed):
                 continue
-            seg = segs.setdefault(id(note), {"path": 0.0, "dx": 0.0, "dy": 0.0,
+            seg = segs.setdefault(note.uid, {"path": 0.0, "dx": 0.0, "dy": 0.0,
                                              "t": now, "fired": False})
             if dist <= 0.01:
                 # 指针停住：停顿够久就结算，下一次滑动重新计数
@@ -2260,7 +2488,7 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
             seg["dx"], seg["dy"], seg["t"] = dx, dy, now
             if seg["path"] >= FLICK_MOVE_THRESHOLD and not seg["fired"]:
                 seg["fired"] = True
-                state.setdefault("flick_fired", set()).add(id(note))
+                state.setdefault("flick_fired", set()).add(note.uid)
                 play_sound(sounds, "Flick")
                 if effects is not None:
                     spawn_hit_effect(state, mouse, effects, rng, note, assets)
@@ -2271,7 +2499,7 @@ def handle_hold_notes(state: dict, notes: list[NoteKey], mouse: tuple[int, int],
         for note in to_remove:
             if note in notes:
                 notes.remove(note)
-            nid = id(note)
+            nid = note.uid
             state.get("drag_last", {}).pop(nid, None)
             segs.pop(nid, None)
             armed.discard(nid)
@@ -2302,35 +2530,40 @@ def main():
              "hide_at": 0.0, "status": "0 个按键 · 悬停设置开始添加",
              "fx_color": "随机", "fx_layer": "后方", "delete_on_click": False,
              "edit_mode": False, "pack_name": active_pack_name(),
-             "drag": None, "resize": None, "cursor": None,
+             "drag": None, "resize": None, "rotate": None, "cursor": None,
              "mouse_down": False, "flick_fired": set(), "flick_armed": set(),
              "press_path": 0.0, "drag_last": {}, "flick_seg": {},
              "dev_mode": False, "dev_taps": 0, "dev_tap_at": 0.0, "fps": 0.0,
              "bg": load_bg_config()}
     rng = random.Random()
     clock = pygame.time.Clock()
+    dev_win: DevWindow | None = None
     running = True
     while running:
         mouse = pygame.mouse.get_pos()
         now = time.monotonic()
+        # 绿色提示每次变化重新开始 2 秒计时（与面板是否可见无关）
+        if state.get("status") != state.get("_last_status"):
+            state["_last_status"] = state.get("status")
+            state["status_at"] = now
+            if state.get("dev_mode") and state.get("status"):
+                dev_log(state, state["status"])
         # IME 锁定与色号编辑态同步：任何路径退出编辑（应用/取消/切面板/拖滑块）
         # 都会自动恢复输入法，不必在每个分支重复处理。
         set_hex_ime_lock(state.get("hex_edit") is not None)
-        # 按下/松开的状态转移必须在处理事件之前完成：
-        # 否则 MOUSEBUTTONDOWN 里为 Flick 做的 arm 会被这次重置清掉。
-        pressed = pygame.mouse.get_pressed()[0]
-        if pressed != state.get("mouse_down"):
-            state["flick_fired"] = set()
-            state["flick_armed"] = set()
-            state["drag_last"] = {}
-            state["press_path"] = 0.0
-            state["flick_seg"] = {}
-            state["last_mouse"] = mouse
-        state["mouse_down"] = pressed
+        # 按下状态由事件驱动维护，不依赖帧首 get_pressed() 采样：
+        # 快速连点时两次事件可能落在同一帧，轮询会漏掉状态翻转导致 Flick 无反应。
+        pressed = state.get("mouse_down", False)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
                 continue
+            if dev_win is not None and dev_win.wants_close(event):
+                state["dev_mode"] = False
+                dev_log(state, "调试窗口关闭 → 开发者模式关闭")
+                continue
+            if dev_win is not None and getattr(event, "window", None) is dev_win.window:
+                continue   # 调试窗口自身的鼠标/键盘事件不作用于主界面
             if state.get("picker") and handle_pack_picker_event(
                     state, event, mouse, sounds, resources):
                 continue
@@ -2342,6 +2575,15 @@ def main():
                 handle_keydown(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mouse = event.pos   # 用事件自带坐标，避免帧首采样慢一拍导致首次点击落空
+                pressed = True
+                # 每次按下都从事件层重置判定状态，保证连点/快速点击都有反应
+                state["flick_fired"] = set()
+                state["flick_armed"] = set()
+                state["drag_last"] = {}
+                state["press_path"] = 0.0
+                state["flick_seg"] = {}
+                state["last_mouse"] = mouse
+                state["mouse_down"] = True
                 panel_visible = is_panel_visible(state, mouse, now)
                 if SETTINGS_BTN.collidepoint(mouse):
                     handle_top_button(state, "settings", sounds)
@@ -2364,8 +2606,11 @@ def main():
                 state["hex_edit"] = None   # 拖动中同样刷新输入框色号
                 state["status"] = f"{BG_SLIDER_LABELS[key]}：{_slider_display(key, val)}"
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                pressed = False
+                state["mouse_down"] = False
                 state["drag"] = None
                 state["resize"] = None
+                state["rotate"] = None
                 if state.get("bg_slider"):
                     # 松手即落盘并释放，不依赖下一帧的 get_pressed() 采样
                     state["bg_slider"] = None
@@ -2387,6 +2632,16 @@ def main():
         if state["resize"]:
             note, start_rect, start_mouse = state["resize"]
             note.rect = scaled_from_drag(start_rect, start_mouse, mouse).clamp(bounds)
+        if state.get("rotate"):
+            note, start_angle, start_rotation = state["rotate"]
+            cx, cy = note_center(note)
+            cur = math.degrees(math.atan2(mouse[1] - cy, mouse[0] - cx))
+            delta = cur - start_angle
+            while delta > 180:      # 跨 ±180° 时取最短弧，保证 360° 连续无限旋转
+                delta -= 360
+            while delta < -180:
+                delta += 360
+            note.rotation = start_rotation + delta
 
         mark_hint_states(notes, assets=assets)
         now_ticks = pygame.time.get_ticks()
@@ -2421,9 +2676,22 @@ def main():
                    effects, fx_frames)
         state["fps"] = clock.get_fps()
         if state.get("dev_mode"):
-            draw_dev_panel(screen, fonts, state, notes, mouse, effects)
+            if dev_win is None:
+                try:
+                    dev_win = DevWindow(fonts["small"])
+                    dev_log(state, "调试窗口已打开", "WIN")
+                except Exception as exc:
+                    state["dev_mode"] = False
+                    state["status"] = f"调试窗口创建失败：{exc}"
+            else:
+                dev_win.update(dev_window_lines(state, notes, mouse, effects))
+        elif dev_win is not None:
+            dev_win.destroy()
+            dev_win = None
         pygame.display.flip()
         clock.tick(60)
+    if dev_win is not None:
+        dev_win.destroy()
     pygame.quit()
 
 

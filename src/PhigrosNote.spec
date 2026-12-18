@@ -12,7 +12,7 @@ a = Analysis(
         + [('D:/PhigrosNote/Assets/Audio', 'Assets/Audio'),
            ('D:/PhigrosNote/Assets/FX', 'Assets/FX')]
     ),
-    hiddenimports=[],
+    hiddenimports=['pygame._sdl2', 'pygame._sdl2.video'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
