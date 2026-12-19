@@ -953,6 +953,49 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertEqual(cfg["mask"], [0, 0, 0])
         self.assertEqual(app.format_hex(cfg["mask"]), "#000000")
 
+    def test_67_panel_height_adapts_to_status_lines(self):
+        """浮窗高度按内容自适应：无状态紧凑，状态出现按行加高，超时后缩回。"""
+        now = 1000.0
+        compact = app.get_panel_rect("add", {"status": "", "status_at": 0.0}, now).height
+        # 紧凑高度刚好在「添加/清空」按钮底部之下，不再预留一大块空白
+        self.assertGreaterEqual(compact, app.ADD_BTNS["add"].bottom - app.PANEL_Y)
+        self.assertLess(compact, 280)
+        one = {"status": "已添加 Tap ×1", "status_at": now}
+        h1 = app.get_panel_rect("add", one, now + 0.5).height
+        self.assertGreater(h1, compact)
+        long_text = "随机分布：在整窗可用区选最小重叠位置，已放置 10 个判定键（Tap 5 / Drag 3 / Flick 2）"
+        long_state = {"status": long_text, "status_at": now}
+        h2 = app.get_panel_rect("add", long_state, now + 0.5).height
+        self.assertGreater(h2, h1)          # 折成更多行 → 更高
+        # 状态显示 2 秒后消失，面板随之收紧回基础高度
+        self.assertEqual(app.get_panel_rect("add", long_state, now + 3.0).height, compact)
+
+    def test_68_settings_tip_wraps_inside_panel(self):
+        """设置面板底部灰色提示按宽度折行，不再溢出面板右边；面板高度包住所有行。"""
+        font = app.make_fonts()["small"]
+        metrics = app.panel_metrics("settings", {"status": ""}, now=1000.0)
+        lines = metrics["tip_lines"]
+        self.assertGreaterEqual(len(lines), 2)     # 单行放不下 → 折行
+        self.assertIn("红点删除", "".join(lines))   # 完整显示不截断
+        self.assertTrue(all(font.size(line)[0] <= app.PANEL_W - 32 for line in lines))
+        last_bottom = (app.PANEL_Y + metrics["tip_y"]
+                       + (len(lines) - 1) * app.PANEL_TIP_LINE_H + font.size("测")[1])
+        self.assertLessEqual(last_bottom, app.PANEL_Y + metrics["height"])
+        # 绘制不抛异常
+        screen = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        app.draw_settings_panel(screen, app.make_fonts(),
+                                {"status": "", "dev_mode": False, "pack_name": "默认",
+                                 "fx_color": "随机", "fx_layer": "后方"}, (9999, 9999))
+
+    def test_69_settings_dev_button_only_expands_when_visible(self):
+        """「关闭开发者模式」按钮只在开启时占位：关闭时面板不为它留空。"""
+        off = app.panel_metrics("settings", {"status": "", "dev_mode": False}, now=1000.0)
+        on = app.panel_metrics("settings", {"status": "", "dev_mode": True}, now=1000.0)
+        self.assertGreater(on["tip_y"], off["tip_y"])
+        self.assertGreaterEqual(on["height"],
+                                app.SETTINGS_BTNS["dev_off"].bottom - app.PANEL_Y)
+        self.assertLess(off["height"], on["height"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

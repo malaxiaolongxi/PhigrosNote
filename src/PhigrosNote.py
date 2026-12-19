@@ -214,8 +214,14 @@ BG_SLIDER_UNITS = {"mask_bright": "%", "mask_sat": "%", "mask_hue": "°",
                    "mask_alpha": "", "blur": " px", "opacity": ""}
 PANEL_BTNS.update(BG_BTNS)
 
-# 浮窗高度留出底部绿色提示的空间（提示按宽度换行，最多 4 行，不再走马灯）
-PANEL_HEIGHTS = {"add": 340, "settings": 500, "bg": 610}
+# 浮窗高度按内容自适应（见 panel_metrics）：内容放得下就紧凑，
+# 底部灰色提示需要换行、或绿色状态提示出现时才向下加高，消失后自动收紧。
+PANEL_CONTENT_BOTTOM = {"add": 243, "settings": 334, "bg": 508}  # 固定内容底部（相对 PANEL_Y）
+PANEL_TIP_TEXT = "F11 全屏 · 拖键移动 / 橙点旋转 / 白点缩放 / 红点删除"
+PANEL_TIP_GAP = 8              # 灰色提示与上方内容的间距
+PANEL_TIP_LINE_H = 20          # 灰色提示行距
+PANEL_STATUS_GAP = 12          # 绿色提示与上方内容的间距
+PANEL_PAD_BOTTOM = 12          # 面板底边留白
 STATUS_FADE_SEC = 2.0          # 绿色提示显示时长，超时自动消失
 STATUS_LINE_H = 18
 STATUS_MAX_LINES = 4
@@ -1356,9 +1362,73 @@ def handle_keydown(key: int) -> bool:
     return False
 
 
-def get_panel_rect(name: str | None = None) -> pygame.Rect:
-    return pygame.Rect(PANEL_X, PANEL_Y, PANEL_W,
-                       PANEL_HEIGHTS.get(name or "settings", PANEL_H))
+_MEASURE_FONTS: dict | None = None
+
+
+def measure_fonts() -> dict:
+    """高度测量用字体缓存（与界面同字号），不依赖窗口是否已创建。"""
+    global _MEASURE_FONTS
+    if _MEASURE_FONTS is None:
+        if not pygame.font.get_init():
+            pygame.font.init()
+        _MEASURE_FONTS = make_fonts()
+    return _MEASURE_FONTS
+
+
+def status_visible(state: dict | None, now: float | None = None) -> bool:
+    """绿色提示当前是否仍在显示（设置后 2 秒内）。"""
+    if not state or not state.get("status"):
+        return False
+    now = time.monotonic() if now is None else now
+    return now - state.get("status_at", now) <= STATUS_FADE_SEC
+
+
+def panel_metrics(name: str, state: dict | None = None,
+                  now: float | None = None) -> dict:
+    """按当前内容计算浮窗布局：提示折行、状态行数，以及所需的最小高度。
+
+    高度只在显示不下时才增加，而不是固定预留一大块：
+      固定内容底部 + 底边留白 = 基础高度（「关闭开发者模式」按钮仅开启时计入）
+      设置面板灰色提示按面板宽度折行，每多一行加高一行
+      绿色状态提示可见时按折行数追加；2 秒后消失，面板随之收紧
+    """
+    state = state or {}
+    now = time.monotonic() if now is None else now
+    small = measure_fonts()["small"]
+    max_w = PANEL_W - 32
+
+    y = PANEL_CONTENT_BOTTOM.get(name, PANEL_H)
+    if name == "settings" and state.get("dev_mode"):
+        # 关闭开发者模式时不显示该按钮，面板也不为它留空
+        y = max(y, SETTINGS_BTNS["dev_off"].bottom - PANEL_Y)
+
+    tip_y, tip_lines = None, []
+    if name == "settings":
+        tip_y = y + PANEL_TIP_GAP
+        tip_lines = wrap_text_lines(PANEL_TIP_TEXT, small, max_w, STATUS_MAX_LINES)
+        y = tip_y + len(tip_lines) * PANEL_TIP_LINE_H
+
+    status_y = y + PANEL_STATUS_GAP
+    status_lines: list[str] = []
+    if status_visible(state, now):
+        status_lines = wrap_text_lines(state["status"], small, max_w, STATUS_MAX_LINES)
+        text_h = small.size("测")[1]
+        bottom = status_y + (len(status_lines) - 1) * STATUS_LINE_H + text_h
+    else:
+        bottom = y
+    return {
+        "height": int(bottom + PANEL_PAD_BOTTOM),
+        "tip_y": tip_y, "tip_lines": tip_lines,
+        "status_y": status_y, "status_lines": status_lines,
+    }
+
+
+def get_panel_rect(name: str | None = None, state: dict | None = None,
+                   now: float | None = None) -> pygame.Rect:
+    """面板矩形：高度按内容自适应；不传 state 时返回紧凑的基础高度。"""
+    name = name or "settings"
+    h = panel_metrics(name, state, now)["height"]
+    return pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, h)
 
 
 def visible_panel(state: dict, mouse: tuple[int, int], now: float) -> str | None:
@@ -1852,7 +1922,8 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
 
 def draw_add_panel(screen, fonts, state, mouse):
     """独立的「添加」浮窗：类型、数量、分布、添加、清空。"""
-    panel = get_panel_rect("add")
+    metrics = panel_metrics("add", state)
+    panel = get_panel_rect("add", state)
     aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("添加判定键", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
@@ -1879,12 +1950,13 @@ def draw_add_panel(screen, fonts, state, mouse):
                 hover=ADD_BTNS["add"].collidepoint(mouse))
     draw_button(screen, ADD_BTNS["clear"], "清空", fonts["label"],
                 hover=ADD_BTNS["clear"].collidepoint(mouse))
-    draw_status_text(screen, fonts, state, panel, PANEL_Y + 256)
+    draw_status_text(screen, fonts, state, panel, PANEL_Y + metrics["status_y"])
 
 
 def draw_settings_panel(screen, fonts, state, mouse):
     """设置浮窗：特效色、层级、点击删除、编辑、资源包。"""
-    panel = get_panel_rect("settings")
+    metrics = panel_metrics("settings", state)
+    panel = get_panel_rect("settings", state)
     aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("设置", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
@@ -1927,10 +1999,11 @@ def draw_settings_panel(screen, fonts, state, mouse):
                         fonts["small"], hover=SETTINGS_BTNS["pack"].collidepoint(mouse))
     draw_button(screen, SETTINGS_BTNS["default"], "默认", fonts["small"],
                 hover=SETTINGS_BTNS["default"].collidepoint(mouse))
-    tip = fonts["small"].render("F11 全屏 · 拖键移动 / 橙点旋转 / 白点缩放 / 红点删除",
-                                True, (130, 130, 130))
-    screen.blit(tip, (PANEL_X + 16, PANEL_Y + 374))
-    draw_status_text(screen, fonts, state, panel, PANEL_Y + 398)
+    # 底部灰色操作提示：按面板宽度折行，不再溢出面板右边；面板高度随之加高
+    for i, line in enumerate(metrics["tip_lines"]):
+        tip = fonts["small"].render(line, True, (130, 130, 130))
+        screen.blit(tip, (PANEL_X + 16, PANEL_Y + metrics["tip_y"] + i * PANEL_TIP_LINE_H))
+    draw_status_text(screen, fonts, state, panel, PANEL_Y + metrics["status_y"])
 
 
 def format_hex(mask) -> str:
@@ -2089,7 +2162,8 @@ def draw_slider(screen, fonts, key: str, value: int, mouse):
 def draw_bg_panel(screen, fonts, state, mouse):
     """背景浮窗：图片、适应模式、蒙版颜色（色号 + 亮度/饱和度/颜色）、三条数值滑块。"""
     cfg = state.setdefault("bg", default_bg_config())
-    panel = get_panel_rect("bg")
+    metrics = panel_metrics("bg", state)
+    panel = get_panel_rect("bg", state)
     aa_round_box(screen, (18, 18, 18), (70, 70, 70), panel, 8)
     title = fonts["title"].render("背景", True, (255, 255, 255))
     screen.blit(title, (PANEL_X + 16, PANEL_Y + 10))
@@ -2144,7 +2218,7 @@ def draw_bg_panel(screen, fonts, state, mouse):
     for key in ("mask_alpha", "blur", "opacity"):
         draw_slider(screen, fonts, key, cfg.get(key, 0), mouse)
 
-    draw_status_text(screen, fonts, state, panel, PANEL_Y + 522)
+    draw_status_text(screen, fonts, state, panel, PANEL_Y + metrics["status_y"])
 
 
 def handle_bg_click(state: dict, mouse: tuple[int, int],
@@ -2662,7 +2736,7 @@ def main():
         bridge = pygame.Rect(PANEL_X, 16, PANEL_W, PANEL_Y + 60)
         if panel_name and (hover_settings or hover_add or hover_bg
                            or bridge.collidepoint(mouse)
-                           or get_panel_rect(panel_name).collidepoint(mouse)):
+                           or get_panel_rect(panel_name, state, now).collidepoint(mouse)):
             state["hide_at"] = now + 0.25
         panel_visible = panel_name is not None
 
