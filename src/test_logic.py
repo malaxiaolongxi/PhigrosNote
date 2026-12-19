@@ -1090,6 +1090,41 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertEqual(state["hex_edit"], "ABC")         # 首次按键仍整串覆盖
         self.assertFalse(state["hex_replace"])
 
+    def test_74_rotated_note_uses_antialiased_rotation(self):
+        """非 90° 倍数旋转必须走插值抗锯齿：边缘出现半透明像素，不再是最邻近锯齿台阶。"""
+        surf = pygame.Surface((160, 40), pygame.SRCALPHA)
+        surf.fill((255, 255, 255, 255))
+        rot = app.rotate_hq(surf, 17)
+        self.assertGreater(rot.get_width(), 160)
+        self.assertGreater(rot.get_height(), 40)
+        raw = pygame.image.tostring(rot, "RGBA")
+        alphas = set(raw[3::4])
+        semi = [a for a in alphas if 0 < a < 255]
+        self.assertTrue(semi, "旋转后应出现半透明边缘像素（抗锯齿）")
+        # 90° 整数倍保持无损直转
+        rot90 = app.rotate_hq(surf, 90)
+        self.assertEqual(rot90.get_size(), (40, 160))
+        self.assertEqual(set(pygame.image.tostring(rot90, "RGBA")[3::4]), {255})
+        self.assertIs(app.rotate_hq(surf, 360), surf)      # 0° 直接复用原图
+
+    def test_75_rotated_note_draw_center_stays_put(self):
+        """旋转只改变视觉朝向，按键中心不位移，贴图缓存随角度更新。"""
+        note = app.NoteKey("Tap", pygame.Rect(400, 300, 220, 40))
+        assets = app.load_assets()
+        scr = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        note.draw(scr, assets)
+        c0 = app.note_center(note)
+        note.rotation = 33
+        note.draw(scr, assets)
+        self.assertEqual(app.note_center(note), c0)
+        self.assertEqual(note._rot_key[1], 33)
+        self.assertIsNotNone(note._rot_surf)
+        self.assertNotEqual(note._rot_surf.get_size(), note._draw_surf.get_size())
+        note.rotation = 393          # 同余 33°，命中缓存不重算
+        cached = note._rot_surf
+        note.draw(scr, assets)
+        self.assertIs(note._rot_surf, cached)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

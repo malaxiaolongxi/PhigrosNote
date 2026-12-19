@@ -1039,6 +1039,27 @@ def hq_scale(surf: pygame.Surface, size) -> pygame.Surface:
         return pygame.transform.smoothscale(surf, size)
 
 
+def rotate_hq(surf: pygame.Surface, deg: int) -> pygame.Surface:
+    """高质量旋转：90° 整数倍无损直转，其余角度先超采样再旋转缩回（抗锯齿）。
+
+    pygame.transform.rotate 是最近邻采样，非 90° 倍数旋转后边缘会出现锯齿台阶；
+    rotozoom 只平滑 RGB 不平滑 alpha，透明边缘仍会硬切。这里用 smoothscale 放大
+    ss 倍后旋转再缩回，alpha 与颜色一起被平均，边缘平滑。
+    """
+    deg = int(deg) % 360
+    if deg == 0:
+        return surf
+    if deg % 90 == 0:
+        return pygame.transform.rotate(surf, deg)
+    w, h = surf.get_size()
+    ss = 3 if w <= 320 else 2          # 小图 3× 超采样几乎无开销，大图 2× 控制耗时
+    big = pygame.transform.smoothscale(surf, (w * ss, h * ss))
+    rot = pygame.transform.rotate(big, deg)
+    size = (max(1, int(round(rot.get_width() / ss))),
+            max(1, int(round(rot.get_height() / ss))))
+    return pygame.transform.smoothscale(rot, size)
+
+
 def load_assets(pack: str | None = None) -> dict:
     """返回 kind -> (正常图, 双押图, 统一命中框高度)。两图顶部对齐。"""
     global _ASSET_VERSION
@@ -1496,11 +1517,11 @@ class NoteKey:
             self._draw_surf = hq_scale(src, size)
             self._draw_key = key
         surf = self._draw_surf
-        # 旋转：整度缓存，绕图中心旋转后居中贴回，逐度过渡足够丝滑
+        # 旋转：整度缓存，绕图中心旋转后居中贴回；用插值旋转避免边缘锯齿台阶
         if self.rotation:
             deg = int(round(self.rotation)) % 360
             if self._rot_key != (key, deg):
-                self._rot_surf = pygame.transform.rotate(surf, deg)
+                self._rot_surf = rotate_hq(surf, deg)
                 self._rot_key = (key, deg)
             surf = self._rot_surf
         center = (self.rect.x + size[0] / 2.0, self.rect.y + size[1] / 2.0)
