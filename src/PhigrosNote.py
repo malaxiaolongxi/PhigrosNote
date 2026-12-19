@@ -1019,7 +1019,9 @@ def asset_file(kind: str, hint: bool, pack: str | None) -> str:
 
 # 原始分辨率贴图缓存：缩放手柄把按键放大到 660px 时，从 220px 的图再放大会糊。
 # 保留原图，绘制时按目标宽度从原图一次性高质量缩放。
+# 每次 load_assets 都会清空并重建，避免恢复默认/切换资源包后残留旧包原图被继续选用。
 _RAW_ASSETS: dict = {}
+_ASSET_VERSION = 0      # 每次 load_assets 递增；让按键贴图缓存随素材切换失效
 
 
 def hq_scale(surf: pygame.Surface, size) -> pygame.Surface:
@@ -1039,7 +1041,11 @@ def hq_scale(surf: pygame.Surface, size) -> pygame.Surface:
 
 def load_assets(pack: str | None = None) -> dict:
     """返回 kind -> (正常图, 双押图, 统一命中框高度)。两图顶部对齐。"""
+    global _ASSET_VERSION
     pack = active_pack_dir() if pack is None else pack
+    # 清空旧原图：否则换包/恢复默认后 draw 仍会挑到残留资源包里更宽的原图
+    _RAW_ASSETS.clear()
+    _ASSET_VERSION += 1
     out = {}
     for kind in KINDS:
         normal = pygame.image.load(asset_file(kind, False, pack)).convert_alpha()
@@ -1484,7 +1490,8 @@ class NoteKey:
                     raw = surf
         src = raw if raw is not None else base
         size = (w, max(1, int(round(src.get_height() * w / float(src.get_width())))))
-        key = (self.kind, self.hint, size, src.get_width())
+        # 素材版本进缓存键：切换资源包/恢复默认后即使尺寸相同也会重算贴图
+        key = (self.kind, self.hint, size, src.get_width(), _ASSET_VERSION)
         if key != self._draw_key:
             self._draw_surf = hq_scale(src, size)
             self._draw_key = key

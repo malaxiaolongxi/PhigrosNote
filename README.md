@@ -74,7 +74,7 @@ PhigrosNote/
 │  └─ icon.png              # 窗口图标
 └─ src/
    ├─ PhigrosNote.py        # 主程序
-   ├─ test_logic.py         # 逻辑回归测试（64 项）
+   ├─ test_logic.py         # 逻辑回归测试（65 项）
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller 配置
    └─ icon.ico              # exe 图标

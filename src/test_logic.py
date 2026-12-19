@@ -996,6 +996,44 @@ class TestRenderAndSlider(unittest.TestCase):
                                 app.SETTINGS_BTNS["dev_off"].bottom - app.PANEL_Y)
         self.assertLess(off["height"], on["height"])
 
+    def test_70_resource_pack_restore_default_takes_effect(self):
+        """恢复默认素材真正生效：原图缓存随素材重建，不再残留旧包更大原图。"""
+        import shutil
+        cfg_path = app.resource_path(app.PACK_CONFIG)
+        had = os.path.exists(cfg_path)
+        orig = open(cfg_path, encoding="utf-8").read() if had else None
+        tmp = tempfile.mkdtemp()
+        try:
+            pack = os.path.join(tmp, "BigPack")
+            os.makedirs(pack)
+            for name in ("click.png", "click_mh.png", "drag.png", "drag_mh.png",
+                         "flick.png", "flick_mh.png"):
+                s = pygame.Surface((1300, 400), pygame.SRCALPHA)
+                s.fill((255, 0, 0, 255))
+                pygame.image.save(s, os.path.join(pack, name))
+
+            def center_px():
+                assets = app.load_assets()
+                note = app.NoteKey("Tap", pygame.Rect(400, 200, 220, 100))
+                scr = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+                scr.fill((0, 0, 0))
+                note.draw(scr, assets)
+                surf = note._draw_surf
+                return surf.get_at((surf.get_width() // 2, surf.get_height() // 2))[:3]
+
+            app.import_resource_pack(pack)
+            self.assertEqual(center_px(), (255, 0, 0))          # 导入后使用资源包贴图
+            self.assertEqual(app.clear_resource_pack(), "已恢复默认素材")
+            self.assertNotEqual(center_px(), (255, 0, 0))        # 恢复默认后不再画旧包原图
+            self.assertTrue(all(k[0] is None for k in app._RAW_ASSETS))
+        finally:
+            if had:
+                open(cfg_path, "w", encoding="utf-8").write(orig)
+            elif os.path.exists(cfg_path):
+                os.remove(cfg_path)
+            shutil.rmtree(tmp, ignore_errors=True)
+            app.load_assets()   # 还原测试环境为当前真实素材
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
