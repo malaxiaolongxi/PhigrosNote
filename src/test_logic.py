@@ -1035,5 +1035,61 @@ class TestRenderAndSlider(unittest.TestCase):
             app.load_assets()   # 还原测试环境为当前真实素材
 
 
+    def test_71_hex_ime_lock_calls_key_text_input_api(self):
+        """IME 锁定必须调用 pygame.key.stop_text_input/start_text_input。
+
+        旧实现误用 pygame.event 下不存在的同名函数，异常被 except 吞掉，
+        IME 从未真正关闭；按下中文标点后字母全变成输入法合成，输入框再无反应。
+        """
+        from unittest import mock
+        calls = []
+        old_flag = app._IME_LOCK_ACTIVE
+        try:
+            app._IME_LOCK_ACTIVE = False
+            with mock.patch.object(pygame.key, "stop_text_input", lambda: calls.append("stop")), \
+                 mock.patch.object(pygame.key, "start_text_input", lambda: calls.append("start")):
+                app.set_hex_ime_lock(True)
+                app.set_hex_ime_lock(True)      # 幂等，不重复调用
+                self.assertEqual(calls, ["stop"])
+                self.assertTrue(app._IME_LOCK_ACTIVE)
+                app.set_hex_ime_lock(False)
+                self.assertEqual(calls, ["stop", "start"])
+                self.assertFalse(app._IME_LOCK_ACTIVE)
+        finally:
+            app._IME_LOCK_ACTIVE = old_flag
+
+    def test_72_symbols_then_letters_keep_typing_uppercase(self):
+        """符号键之后继续按字母数字仍可录入，大小写一律显示大写。"""
+        cfg = app.default_bg_config()
+        state = {"bg": cfg, "hex_edit": "", "status": ""}
+        symbol_keys = [pygame.K_QUOTE, pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET,
+                       pygame.K_SEMICOLON, pygame.K_EQUALS, pygame.K_MINUS,
+                       pygame.K_BACKSLASH, pygame.K_SLASH, pygame.K_PERIOD,
+                       pygame.K_COMMA, pygame.K_BACKQUOTE]
+        for key in symbol_keys:
+            app.handle_hex_key(state, pygame.event.Event(pygame.KEYDOWN, key=key, unicode="“"), cfg, {})
+        self.assertEqual(state["hex_edit"], "")
+        for ch in "1e90Ff":
+            ev = pygame.event.Event(pygame.KEYDOWN,
+                                    key=getattr(pygame, "K_" + ch.lower()), unicode=ch)
+            self.assertTrue(app.handle_hex_key(state, ev, cfg, {}))
+        self.assertEqual(state["hex_edit"], "1E90FF")
+        self.assertTrue(app.apply_hex_mask(state, cfg, {}))
+        self.assertEqual(app.format_hex(cfg["mask"]), "#1E90FF")
+
+    def test_73_hex_textinput_fallback_filters_and_uppercases(self):
+        """输入法仍合成提交 TEXTINPUT 时：筛出十六进制字符并转大写，标点丢弃。"""
+        cfg = app.default_bg_config()
+        state = {"bg": cfg, "hex_edit": "", "status": ""}
+        self.assertTrue(app.handle_hex_text(state, "“1e90”"))
+        self.assertEqual(state["hex_edit"], "1E90")
+        app.handle_hex_text(state, "？ab、cd——ef")
+        self.assertEqual(state["hex_edit"], "1E90AB")      # 最多 6 位，后续忽略
+        state = {"bg": cfg, "hex_edit": "1E90FF", "hex_replace": True, "status": ""}
+        app.handle_hex_text(state, "abc")
+        self.assertEqual(state["hex_edit"], "ABC")         # 首次按键仍整串覆盖
+        self.assertFalse(state["hex_replace"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

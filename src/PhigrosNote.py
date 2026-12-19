@@ -2044,9 +2044,11 @@ def hex_char_from_key(event) -> str:
     return uni.upper() if len(uni) == 1 and uni in "0123456789abcdefABCDEF" else ""
 
 
-# 输入法锁定：编辑色号时停掉 SDL 文本输入（IME 合成会吞掉字母键），
+# 输入法锁定：编辑色号时停掉 SDL 文本输入（IME 合成会吞掉字母键，
+# 且按下中文标点后会把后续按键都变成 TEXTEDITING 导致完全没有输入），
 # 让每个按键都直接产生 KEYDOWN + 物理键码；退出编辑时恢复。
-# 即使该 API 不可用，下面的物理键码映射也能保证一次按下即录入。
+# 注意：文本输入 API 在 pygame 2 位于 pygame.key（不是 pygame.event），
+# 以前写错入口被 except 静默吞掉，导致 IME 从未真正关闭。
 _IME_LOCK_ACTIVE = False
 
 
@@ -2055,14 +2057,18 @@ def set_hex_ime_lock(lock: bool):
     global _IME_LOCK_ACTIVE
     if lock == _IME_LOCK_ACTIVE:
         return
+    stop = getattr(pygame.key, "stop_text_input", None)
+    start = getattr(pygame.key, "start_text_input", None)
     try:
-        if lock:
-            pygame.event.stop_text_input()   # 等价于 SDL_StopTextInput，禁用 IME
+        if stop is not None:
+            stop() if lock else start()
         else:
-            pygame.event.start_text_input()
+            # 兼容极老版本：文本输入 API 曾经挂在 pygame.event 下
+            pygame.event.stop_text_input() if lock else pygame.event.start_text_input()
+        _IME_LOCK_ACTIVE = lock
     except Exception:
+        # API 不可用时保持原状，后续真实按键仍走物理键码 / TEXTINPUT 兜底
         pass
-    _IME_LOCK_ACTIVE = lock
 
 
 def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
@@ -2086,6 +2092,40 @@ def apply_hex_mask(state: dict, cfg: dict, sounds: dict | None = None) -> bool:
     state["status"] = "色号格式错误，需要 6 位十六进制，如 1E90FF"
     play_sound(sounds, "back")
     return False
+
+
+def hex_append_char(state: dict, ch: str) -> bool:
+    """把一个大写十六进制字符录入色号输入框；返回是否有变化。
+
+    首次按键（hex_replace）覆盖保留的旧色号；之后追加，最多 6 位。
+    小写一律转大写显示。
+    """
+    ch = (ch or "").upper()
+    if len(ch) != 1 or ch not in "0123456789ABCDEF":
+        return False
+    current = state.get("hex_edit") or ""
+    if state.get("hex_replace"):         # 首次按键覆盖保留的旧色号
+        state["hex_edit"] = ch
+        state["hex_replace"] = False
+        return True
+    digits = current[1:] if current.startswith("#") else current
+    if len(digits) < 6:
+        state["hex_edit"] = current + ch
+        return True
+    return False
+
+
+def handle_hex_text(state: dict, text: str) -> bool:
+    """TEXTINPUT 兜底：输入法仍把按键合成提交时，只挑其中十六进制字符录入。
+
+    截断 / 过滤掉中文标点、全角字符等，统一转大写，避免一次合成提交丢失整串输入。
+    """
+    if state.get("hex_edit") is None:
+        return False
+    for c in (text or ""):
+        if c in "0123456789abcdefABCDEF":
+            hex_append_char(state, c)
+    return True
 
 
 def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) -> bool:
@@ -2114,14 +2154,7 @@ def handle_hex_key(state: dict, event, cfg: dict, sounds: dict | None = None) ->
     ch = hex_char_from_key(event)
     if not ch:
         return True          # 符号 / 其他键不键入，同时吞掉避免触发全局快捷键
-    current = state["hex_edit"]
-    if state.get("hex_replace"):         # 首次按键覆盖保留的旧色号
-        state["hex_edit"] = ch
-        state["hex_replace"] = False
-        return True
-    digits = current[1:] if current.startswith("#") else current
-    if len(digits) < 6:
-        state["hex_edit"] = current + ch
+    hex_append_char(state, ch)
     return True
 
 
@@ -2654,6 +2687,13 @@ def main():
                     if handle_hex_key(state, event, state["bg"], sounds):
                         continue
                 handle_keydown(event.key)
+            elif event.type == pygame.TEXTINPUT:
+                # 输入法仍把按键合成成文本提交（如切换输入法/锁定失效）时兜底：
+                # 从提交文本中筛出十六进制字符录入，避免整串输入被吞
+                if state.get("hex_edit") is not None and (
+                        state.get("panel_name") == "bg" or state.get("panel") == "bg"):
+                    handle_hex_text(state, getattr(event, "text", ""))
+                    continue
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mouse = event.pos   # 用事件自带坐标，避免帧首采样慢一拍导致首次点击落空
                 pressed = True
