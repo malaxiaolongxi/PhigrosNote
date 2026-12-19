@@ -24,7 +24,7 @@
 - **自定义背景**：本地图片（Windows 原生对话框，支持 png/jpg/bmp/webp）、六种适应模式（填充 / 适应 / 拉伸 / 平铺 / 居中 / 跨区）、颜色蒙版（色号输入 + **亮度 / 饱和度 / 颜色三滑条** + 默认按钮，双向同步）、真毛玻璃（PIL 高斯模糊 + 提亮提饱和，强度精度 0.01）、六个滑块（亮度 / 饱和度 / 颜色 / 蒙版不透明度 / 毛玻璃强度 / 背景不透明度）
   - 色号支持 6 位（如 `1E90FF`）与 3 位简写（如 `abc` → `#AABBCC`）；按物理键码录入大写字母 / 数字，符号不键入，中文输入法下也能一次按下即录入
   - 点击输入框保留当前色号，首次按键直接覆盖；输入 / 应用后三条滑条同步定位
-  - 「默认」按钮把色号与三条颜色滑条一并切到默认背景色 `#2693FF`
+  - 「默认」按钮把色号与三条颜色滑条一并切到默认背景色 `#000000`
 - **配置持久化**：背景与蒙版写入 `Assets/bg_config.json`，下次启动自动恢复；图片被移走时静默回退纯黑
 
 ### 资源包
@@ -106,3 +106,114 @@ python -m unittest test_logic test_bug_panel_hover -q
 - 窗口 / exe / 任务栏图标：Phigros 2.0 前的 phi 标志
 - 毛玻璃效果参考开源实现 `pygame-PIL-Based-Gaussian-Blur`（PIL `ImageFilter.GaussianBlur` + `ImageEnhance`）
 - 本项目与 Pigeon Games 无关，仅供学习交流，请勿商用
+
+---
+
+# PhigrosNote (English)
+
+A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / Flick notes on the canvas; notes on the same horizontal line automatically switch to the "simultaneous hit" style; supports dragging, proportional scaling, real hit sounds, hit effects, custom resource packs and custom backgrounds.
+
+> For study, chart mockups, video covers and fun only — not the game itself. Bundled default assets are copyrighted by Pigeon Games.
+
+## Features
+
+### Notes
+- **Three kinds of notes**: Tap / Drag / Flick; add 1–10 per batch, unlimited total
+- **Simultaneous-hit hint**: detects notes on the same horizontal line by the center axis of the visible bar (12px tolerance) and automatically switches to the yellow-edged simultaneous-hit texture; the highlight center aligns to the visual axis rather than the image bounds
+- **Placement**: same position / random distribution (automatically avoids overlap across the whole usable window, spreads evenly when crowded, no longer huddled in a strip on the right)
+- **Edit mode**: drag to move, drag the bottom-right white dot to scale diagonally and proportionally (0.4×–3×); resamples from the original full-resolution texture so enlarged notes stay sharp
+- **Hit detection** (disabled in edit mode):
+  - Tap: one click on the note triggers one hit
+  - Drag: triggers continuously while the mouse button is held and moves over the note (0.08s rate limit)
+  - Flick: requires holding and sliding in any direction; multiple slides per press; pausing for ~0.12s or reversing (angle >120°) counts as a new slide
+
+### Visuals & feedback
+- **Hit effects**: 30-frame effect atlas; color yellow / blue / random; layer behind / in front of notes; optional delete-on-hit (works for Tap / Drag / Flick)
+- **Developer mode**: tap the count box in the "Add" panel 10 times within 3 seconds to toggle (no visible button); once enabled, the settings panel shows a "Disable developer mode" button and an independent Windows debug window opens (900×720, long text fully wrapped without ellipsis) showing current image info, cache hits, mask HSV, note statistics, FPS and a timestamped live log; closing the debug window exits developer mode, and the normal UI is unaffected
+- **Edit mode**: Settings → "Edit", then drag notes to move, drag the bottom-right white dot to scale proportionally, drag the top orange dot to rotate 360° endlessly, click the top-left red dot to delete that note
+- **Green status hints**: bottom hints of every panel wrap automatically and fade out after 2 seconds, never overflowing the border; gray operation hints wrap by width too, and panel height adapts to content (compact when it fits, grows only when hints wrap or a status appears, shrinks back when it disappears)
+- **Custom background**: local image (native Windows dialog; png/jpg/bmp/webp), six fit modes (fill / fit / stretch / tile / center / span), color mask (hex input + **brightness / saturation / hue sliders** + default button, two-way sync), real frosted glass (PIL Gaussian blur + brightness/saturation boost, 0.01 intensity precision), six sliders (brightness / saturation / hue / mask opacity / blur strength / background opacity)
+  - Hex accepts 6 digits (e.g. `1E90FF`) and 3-digit shorthand (e.g. `abc` → `#AABBCC`); uses physical key codes for uppercase letters and digits, symbols are ignored, so a single press works even with a Chinese IME
+  - Clicking the input keeps the current hex; the first key press overwrites it directly; after input or apply, the three sliders sync to the color
+  - The "Default" button resets the hex and all three color sliders to the default background color `#000000`
+- **Config persistence**: background and mask are saved to `Assets/bg_config.json` and restored on the next launch; if the image is moved away, it silently falls back to pure black
+
+### Resource packs
+- Supports PhiPack / respack **ZIP or folder**; one-click sync of sounds, note textures, effects and particles
+- Reads `hitFx` grid slicing from `info.yml` (e.g. `[8,8]` = 64 frames)
+- Shows "Default" when no pack is imported; switch back anytime
+
+### Window
+- 1440×810 (16:9), DPI aware, auto-centered, F11 fullscreen
+- Three independent floating panels: Settings / Add / Background — hover to show, click to pin; closing (×) plays a back sound
+- All buttons, dots and panel borders are anti-aliased; text uses an explicit Microsoft YaHei TTF for crisp rendering
+
+## Run
+
+```bash
+pip install pygame pillow
+python src/PhigrosNote.py
+```
+
+For the first run, prepare the `Assets/` folder next to the script (see the directory structure below).
+
+## Build
+
+```bash
+cd src
+python -m PyInstaller --noconfirm PhigrosNote.spec
+```
+
+The generated exe reads `Assets/` from its own directory (**external assets, not packed into the exe**): on first run, the built-in resources are extracted to the exe directory as `Assets/`, and existing files are never overwritten afterwards. Download, unzip and play — no Python installation required.
+
+## Directory structure
+
+```
+PhigrosNote/
+├─ PhigrosNote.exe          # Built program (portable)
+├─ PhigrosNote.zip          # Portable archive: PhigrosNote/PhigrosNote.exe
+├─ CHANGELOG.md             # Release notes for every version
+├─ Assets/                  # External assets
+│  ├─ Tap.png / TapHL.png   # Normal / simultaneous-hit hint
+│  ├─ Drag.png / DragHL.png
+│  ├─ Flick.png / FlickHL.png
+│  ├─ Hold.png / HoldHL.png
+│  ├─ Audio/                # Sound effects
+│  ├─ FX/                   # Hit effect atlases
+│  ├─ Packs/                # Imported resource packs
+│  ├─ bg_config.json        # Background config (generated at runtime)
+│  └─ icon.png              # Window icon
+└─ src/
+   ├─ PhigrosNote.py        # Main program
+   ├─ test_logic.py         # Logic regression tests (65 cases)
+   ├─ test_bug_panel_hover.py
+   ├─ PhigrosNote.spec      # PyInstaller configuration
+   └─ icon.ico              # exe icon
+```
+
+## Shortcuts
+
+| Key | Action |
+|---|---|
+| F11 | Toggle window / fullscreen |
+| Enter (in the hex input) | Apply the color mask (6-digit / 3-digit shorthand) |
+
+## Tests
+
+```bash
+cd src
+python -m unittest test_logic test_bug_panel_hover -q
+```
+
+## Versions & downloads
+
+- Full changelog: [CHANGELOG.md](CHANGELOG.md)
+- GitHub Releases (portable packages for every version): https://github.com/malaxiaolongxi/PhigrosNote/releases
+- Latest release: https://github.com/malaxiaolongxi/PhigrosNote/releases/latest
+
+## Assets & credits
+
+- Notes, sounds, effects: official Phigros assets (Pigeon Games); copyright belongs to the original rights holders
+- Window / exe / taskbar icon: the phi mark from before Phigros 2.0
+- Frosted glass references the open-source `pygame-PIL-Based-Gaussian-Blur` (PIL `ImageFilter.GaussianBlur` + `ImageEnhance`)
+- This project is not affiliated with Pigeon Games; for study and exchange only, please do not use commercially
