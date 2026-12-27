@@ -10,9 +10,10 @@ a = Analysis(
     datas=(
         [(f, 'Assets') for f in glob.glob('D:/PhigrosNote/Assets/*.png')]
         + [('D:/PhigrosNote/Assets/Audio', 'Assets/Audio'),
-           ('D:/PhigrosNote/Assets/FX', 'Assets/FX')]
+           ('D:/PhigrosNote/Assets/FX', 'Assets/FX'),
+           ('D:/PhigrosNote/scripts/fonts/Saira-Variable.ttf', 'scripts/fonts')]
     ),
-    hiddenimports=['pygame._sdl2', 'pygame._sdl2.video'],
+    hiddenimports=['pygame._sdl2', 'pygame._sdl2.video', 'PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

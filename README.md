@@ -72,9 +72,11 @@ PhigrosNote/
 │  ├─ Packs/                # 导入的资源包
 │  ├─ bg_config.json        # 背景配置（运行时生成）
 │  └─ icon.png              # 窗口图标
+├─ scripts/fonts/
+│  └─ Saira-Variable.ttf    # 拉丁字符 / 数字字体（Saira Bold）
 └─ src/
    ├─ PhigrosNote.py        # 主程序
-   ├─ test_logic.py         # 逻辑回归测试（70 项）
+   ├─ test_logic.py         # 逻辑回归测试（74 项）
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller 配置
    └─ icon.ico              # exe 图标
@@ -183,9 +185,11 @@ PhigrosNote/
 │  ├─ Packs/                # Imported resource packs
 │  ├─ bg_config.json        # Background config (generated at runtime)
 │  └─ icon.png              # Window icon
+├─ scripts/fonts/
+│  └─ Saira-Variable.ttf    # Latin / numeric font (Saira Bold)
 └─ src/
    ├─ PhigrosNote.py        # Main program
-   ├─ test_logic.py         # Logic regression tests (70 cases)
+   ├─ test_logic.py         # Logic regression tests (74 cases)
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller configuration
    └─ icon.ico              # exe icon

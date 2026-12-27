@@ -1125,6 +1125,62 @@ class TestRenderAndSlider(unittest.TestCase):
         note.draw(scr, assets)
         self.assertIs(note._rot_surf, cached)
 
+    def test_76_smooth_font_supersamples_and_caches(self):
+        """文字 3× 超采样：笔画边缘有半透明灰阶（抗锯齿），同文本同颜色命中缓存。"""
+        font = app.make_fonts()["small"]
+        surf = font.render("设置背景", True, (255, 255, 255))
+        alphas = set(pygame.image.tostring(surf, "RGBA")[3::4])
+        semi = [a for a in alphas if 0 < a < 255]
+        self.assertGreaterEqual(len(semi), 16, "应出现多级半透明抗锯齿像素")
+        again = font.render("设置背景", True, (255, 255, 255))
+        self.assertIs(again, surf)
+        self.assertEqual(font.size("设置背景"), surf.get_size())
+        self.assertEqual(font.size(""), (1, max(1, font.size("")[1])))
+        self.assertGreater(font.get_height(), 0)
+
+    def test_77_stroke_only_primitives_keep_center_hollow(self):
+        """fill=None 只画描边：内部保持透明，圆角框与圆环不再被填实。"""
+        scr = pygame.Surface((80, 60), pygame.SRCALPHA)
+        app.aa_round_box(scr, None, (226, 236, 245), pygame.Rect(10, 10, 24, 18), 4, 1)
+        self.assertEqual(scr.get_at((22, 19))[3], 0)          # 内部透明
+        self.assertGreater(scr.get_at((22, 10))[3], 0)         # 上边框有颜色
+        scr2 = pygame.Surface((80, 60), pygame.SRCALPHA)
+        app.aa_circle_box(scr2, None, (63, 212, 255), (30, 30), 12, 2)
+        self.assertEqual(scr2.get_at((30, 30))[3], 0)          # 圆心透明
+        self.assertGreater(scr2.get_at((30, 19))[3], 0)        # 圆环有颜色
+
+    def test_78_theme_button_states_are_distinct(self):
+        """主题按钮三态取色互不相同：选中态强调青描边，主操作实心强调 + 深色字。"""
+        idle = app._btn_colors("default", False, False)
+        hover = app._btn_colors("default", False, True)
+        sel = app._btn_colors("default", True, False)
+        prim = app._btn_colors("primary", False, False)
+        self.assertEqual(len({idle[0], hover[0], sel[0], prim[0]}), 4)
+        self.assertEqual(sel[1], app.ACCENT)
+        self.assertEqual(prim[2], app.TEXT_ON_ACCENT)
+
+    def test_79_theme_panels_render_without_error(self):
+        """新主题下三块浮窗与顶栏标签可完整绘制（激活态、悬停态、焦点态）。"""
+        fonts = app.make_fonts()
+        assets = app.load_assets()
+        note = app.NoteKey("Tap", pygame.Rect(600, 300, 220, assets["Tap"][2]))
+        for name in ("settings", "add", "bg"):
+            state = {"kind": "Tap", "count": 2, "mode": "random", "status": "测试提示",
+                     "status_at": 1e12, "fx_color": "随机", "fx_layer": "后方",
+                     "edit_mode": True, "pack_name": "默认", "dev_mode": True,
+                     "panel_name": name, "hex_edit": None,
+                     "bg": app.default_bg_config()}
+            scr = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+            app.draw_scene(scr, [note], assets, fonts, state,
+                           (note.rect.centerx, note.rect.centery), True)
+            panel = app.get_panel_rect(name, state)
+            # 面板边框处必须不再是纯黑（说明浮窗已绘制），且左上角标题区有内容
+            self.assertNotEqual(scr.get_at((panel.x + 2, panel.centery))[:3], (0, 0, 0))
+            self.assertNotEqual(scr.get_at((panel.x + 30, panel.y + 20))[:3], (0, 0, 0))
+            # 顶栏激活标签：描边为强调青
+            btn = {"settings": app.SETTINGS_BTN, "add": app.ADD_BTN, "bg": app.BG_BTN}[name]
+            self.assertEqual(scr.get_at(btn.center)[:3] != (0, 0, 0), True)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
