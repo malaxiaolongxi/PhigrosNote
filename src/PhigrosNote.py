@@ -154,18 +154,24 @@ PACK_AUDIO = {"Tap": "click.ogg", "Drag": "drag.ogg", "Flick": "flick.ogg"}
 PACKS_DIR = os.path.join(ASSET_DIR, "Packs")
 PACK_CONFIG = os.path.join(ASSET_DIR, "active_pack.txt")
 ADD_BTNS = {
-    "tap":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 52,  84, 34),
-    "drag":   pygame.Rect(PANEL_X + 110, PANEL_Y + 52,  84, 34),
-    "flick":  pygame.Rect(PANEL_X + 204, PANEL_Y + 52,  84, 34),
-    "minus":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 112, 34, 32),
-    "count":  pygame.Rect(PANEL_X + 58,  PANEL_Y + 112, 50, 32),
-    "plus":   pygame.Rect(PANEL_X + 116, PANEL_Y + 112, 34, 32),
-    "same":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 152, 128, 34),
-    "random": pygame.Rect(PANEL_X + 154, PANEL_Y + 152, 138, 34),
-    "add":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 205, 130, 38),
-    "clear":  pygame.Rect(PANEL_X + 158, PANEL_Y + 205, 134, 38),
+    "tap":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 70,  84, 34),
+    "drag":   pygame.Rect(PANEL_X + 110, PANEL_Y + 70,  84, 34),
+    "flick":  pygame.Rect(PANEL_X + 204, PANEL_Y + 70,  84, 34),
+    "minus":  pygame.Rect(PANEL_X + 16,  PANEL_Y + 134, 34, 32),
+    "count":  pygame.Rect(PANEL_X + 58,  PANEL_Y + 134, 50, 32),
+    "plus":   pygame.Rect(PANEL_X + 116, PANEL_Y + 134, 34, 32),
+    "same":   pygame.Rect(PANEL_X + 16,  PANEL_Y + 174, 128, 34),
+    "random": pygame.Rect(PANEL_X + 154, PANEL_Y + 174, 138, 34),
+    "add":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 222, 130, 38),
+    "clear":  pygame.Rect(PANEL_X + 158, PANEL_Y + 222, 134, 38),
+    # 判定线：黄 / 蓝 / 白三色选择 + 添加
+    "line_yellow": pygame.Rect(PANEL_X + 16,  PANEL_Y + 292, 84, 32),
+    "line_blue":   pygame.Rect(PANEL_X + 110, PANEL_Y + 292, 84, 32),
+    "line_white":  pygame.Rect(PANEL_X + 204, PANEL_Y + 292, 84, 32),
+    "add_line":    pygame.Rect(PANEL_X + 16,  PANEL_Y + 332, 276, 36),
     "close":  pygame.Rect(PANEL_X + PANEL_W - 30, PANEL_Y + 8, 22, 22),
 }
+ADD_LINE_COLOR_BTNS = (("line_yellow", "黄"), ("line_blue", "蓝"), ("line_white", "白"))
 SETTINGS_BTNS = {
     "fx_yellow": pygame.Rect(PANEL_X + 16,  PANEL_Y + 74,  84, 34),
     "fx_blue":   pygame.Rect(PANEL_X + 110, PANEL_Y + 74,  84, 34),
@@ -222,7 +228,7 @@ PANEL_BTNS.update(BG_BTNS)
 
 # 浮窗高度按内容自适应（见 panel_metrics）：内容放得下就紧凑，
 # 底部灰色提示需要换行、或绿色状态提示出现时才向下加高，消失后自动收紧。
-PANEL_CONTENT_BOTTOM = {"add": 243, "settings": 334, "bg": 508}  # 固定内容底部（相对 PANEL_Y）
+PANEL_CONTENT_BOTTOM = {"add": 368, "settings": 334, "bg": 508}  # 固定内容底部（相对 PANEL_Y）
 PANEL_TIP_TEXT = "F11 全屏 · 拖键移动 / 橙点旋转 / 白点缩放 / 红点删除"
 PANEL_TIP_GAP = 8              # 灰色提示与上方内容的间距
 PANEL_TIP_LINE_H = 20          # 灰色提示行距
@@ -287,6 +293,16 @@ HANDLE_RING = (14, 18, 24)              # 编辑手柄深色外环（与亮色�
 HANDLE_DELETE = (226, 84, 76)
 HANDLE_ROTATE = (255, 198, 94)
 HANDLE_RESIZE = (255, 255, 255)
+# 判定线：三色可选，默认白色；核心厚度等于 rect 高度（发光向外扩散，不计入粗细）
+LINE_COLORS = {"黄": (255, 212, 88), "蓝": (96, 190, 255), "白": (242, 249, 255)}
+LINE_COLOR_NAMES = ("黄", "蓝", "白")
+LINE_DEFAULT_COLOR = "白"
+LINE_DEFAULT_W, LINE_DEFAULT_H = 560, 14
+LINE_MIN_LEN, LINE_MAX_LEN = 80, 1280
+LINE_MIN_THICK, LINE_MAX_THICK = 4, 64
+LINE_HANDLE_R = 6                       # 判定线手柄实心半径（绘制外环 +2，热区 +4）
+LINE_HANDLE_MARGIN = 14                 # 手柄被夹在窗口内的最小边距（超长线旋转后仍可操作）
+LINE_PAD_X, LINE_PAD_Y = 8, 12          # 发光层外扩像素
 
 
 def enable_dpi_awareness():
@@ -1827,6 +1843,215 @@ def note_center(note: NoteKey) -> tuple[float, float]:
             note.rect.y + note.rect.height / 2.0)
 
 
+# ---------- 判定线 ----------
+def _line_surface(w: int, h: int, color_name: str) -> pygame.Surface:
+    """生成判定线贴图：实心圆角条 + 多层柔光 + 顶部高光；超采样后缩回避免锯齿。"""
+    col = LINE_COLORS.get(color_name, LINE_COLORS[LINE_DEFAULT_COLOR])
+    r, g, b = col
+    pad_x, pad_y = LINE_PAD_X, LINE_PAD_Y
+    ss = 3 if w <= 320 else 2
+    sw, sh = (w + 2 * pad_x) * ss, (h + 2 * pad_y) * ss
+    out = pygame.Surface((sw, sh), pygame.SRCALPHA)
+    core_x, core_y, core_w, core_h = pad_x * ss, pad_y * ss, w * ss, h * ss
+
+    def layer(color, rect, radius):
+        tmp = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        pygame.draw.rect(tmp, color, rect, border_radius=max(1, int(radius)))
+        out.blit(tmp, (0, 0))
+
+    for grow, alpha in ((pad_y, 26), (pad_y * 2 // 3, 42), (pad_y // 3, 68)):
+        gr = pygame.Rect(core_x, core_y - grow * ss, core_w, core_h + 2 * grow * ss)
+        layer((r, g, b, alpha), gr, gr.h // 2)
+    layer((r, g, b, 255), pygame.Rect(core_x, core_y, core_w, core_h), core_h // 2)
+    if core_h >= 4 * ss:      # 顶部一条柔和高光，让线条有厚度感
+        hl_h = max(ss, int(core_h * 0.26))
+        hl = pygame.Rect(core_x + core_h // 2, core_y + int(core_h * 0.18),
+                         max(1, core_w - core_h), hl_h)
+        layer((255, 255, 255, 64 if color_name != "白" else 110), hl, hl_h // 2)
+    return pygame.transform.smoothscale(out, (w + 2 * pad_x, h + 2 * pad_y))
+
+
+class JudgeLine:
+    """可独立编辑的判定线：颜色 + rect（宽=长度，高=粗细）+ 旋转角（逆时针为正）。"""
+
+    def __init__(self, rect: pygame.Rect, color: str = LINE_DEFAULT_COLOR):
+        global _NOTE_UID
+        _NOTE_UID += 1
+        self.uid = _NOTE_UID
+        self.rect = pygame.Rect(rect)
+        self.color = color if color in LINE_COLORS else LINE_DEFAULT_COLOR
+        self.rotation = 0.0
+        self._base_key = None
+        self._base_surf = None
+        self._rot_key = None
+        self._rot_surf = None
+
+    def draw(self, screen: pygame.Surface):
+        w, h = max(1, self.rect.width), max(1, self.rect.height)
+        key = (w, h, self.color)
+        if key != self._base_key:
+            self._base_surf = _line_surface(w, h, self.color)
+            self._base_key = key
+            self._rot_key = None
+        surf = self._base_surf
+        if self.rotation:
+            deg = int(round(self.rotation)) % 360
+            if self._rot_key != (key, deg):
+                self._rot_surf = rotate_hq(surf, deg)
+                self._rot_key = (key, deg)
+            surf = self._rot_surf
+        cx, cy = line_center(self)
+        screen.blit(surf, (int(round(cx - surf.get_width() / 2.0)),
+                           int(round(cy - surf.get_height() / 2.0))))
+
+
+def line_center(line: JudgeLine) -> tuple[float, float]:
+    return (line.rect.x + line.rect.width / 2.0,
+            line.rect.y + line.rect.height / 2.0)
+
+
+def _line_vec_to_screen(vx: float, vy: float, rotation: float) -> tuple[float, float]:
+    """局部向量 -> 屏幕向量（与 pygame.transform.rotate 同向：正角视觉逆时针）。"""
+    rad = math.radians(rotation)
+    c, s = math.cos(rad), math.sin(rad)
+    return (vx * c + vy * s, -vx * s + vy * c)
+
+
+def _line_vec_to_local(vx: float, vy: float, rotation: float) -> tuple[float, float]:
+    """屏幕向量 -> 局部向量（上一函数的逆变换）。"""
+    rad = math.radians(rotation)
+    c, s = math.cos(rad), math.sin(rad)
+    return (vx * c - vy * s, vx * s + vy * c)
+
+
+def line_local_point(line: JudgeLine, mouse: tuple[int, int]) -> tuple[float, float]:
+    cx, cy = line_center(line)
+    return _line_vec_to_local(mouse[0] - cx, mouse[1] - cy, line.rotation)
+
+
+def line_hit(line: JudgeLine, mouse: tuple[int, int], pad: int = 4) -> bool:
+    """点是否落在（旋转后的）判定线上；细线上下额外放宽到 10px 便于拖动。"""
+    lx, ly = line_local_point(line, mouse)
+    half_h = max(line.rect.height / 2.0 + pad, 10.0)
+    return abs(lx) <= line.rect.width / 2.0 + pad and abs(ly) <= half_h
+
+
+def line_handle_centers(line: JudgeLine) -> dict[str, tuple[float, float]]:
+    """六个手柄的屏幕坐标：左/右调长短，上/下调粗细，橙点旋转，红点删除（随线一起旋转）。"""
+    w, h = line.rect.width, line.rect.height
+    cx, cy = line_center(line)
+    r = LINE_HANDLE_R
+    m = r + 5
+    local = {
+        "left": (-w / 2.0 - m, 0.0),
+        "right": (w / 2.0 + m, 0.0),
+        "top": (0.0, -h / 2.0 - m),
+        "bottom": (0.0, h / 2.0 + m),
+        "delete": (-w / 2.0 + r + 2, -h / 2.0 - r - 6),
+        "rotate": (w / 2.0 - r - 2, -h / 2.0 - r - 6),
+    }
+    out = {}
+    for name, (lx, ly) in local.items():
+        dx, dy = _line_vec_to_screen(lx, ly, line.rotation)
+        # 超长线旋转后端点会伸出窗口：把手柄夹在窗口边缘内，保证删除 / 旋转 / 缩放始终够得着
+        hx = min(max(cx + dx, LINE_HANDLE_MARGIN), WINDOW_W - LINE_HANDLE_MARGIN)
+        hy = min(max(cy + dy, LINE_HANDLE_MARGIN), WINDOW_H - LINE_HANDLE_MARGIN)
+        out[name] = (hx, hy)
+    return out
+
+
+LINE_HANDLE_ORDER = ("delete", "rotate", "left", "right", "top", "bottom")
+
+
+def line_handle_at(line: JudgeLine, mouse: tuple[int, int]) -> str | None:
+    """返回命中的手柄名；删除 / 旋转优先于四向缩放，避免细线处互相遮挡。"""
+    hit_r = LINE_HANDLE_R + 4
+    centers = line_handle_centers(line)
+    for name in LINE_HANDLE_ORDER:
+        hx, hy = centers[name]
+        if (mouse[0] - hx) ** 2 + (mouse[1] - hy) ** 2 <= hit_r * hit_r:
+            return name
+    return None
+
+
+def resize_line_rect(start_rect: pygame.Rect, rotation: float, handle: str,
+                     start_mouse: tuple[int, int], mouse: tuple[int, int]) -> pygame.Rect:
+    """四向调整：左右改长度（粗细不变），上下改粗细（长度不变），对侧边锚定不动。
+
+    鼠标位移先换算到判定线局部坐标：旋转后的线也沿自身方向加长 / 垂直方向变粗。
+    """
+    dlx, dly = _line_vec_to_local(mouse[0] - start_mouse[0],
+                                  mouse[1] - start_mouse[1], rotation)
+    w0, h0 = start_rect.width, start_rect.height
+    w, h = w0, h0
+    cx, cy = float(start_rect.centerx), float(start_rect.centery)
+    if handle == "right":
+        w = max(LINE_MIN_LEN, min(LINE_MAX_LEN, int(round(w0 + dlx))))
+        sx, sy = _line_vec_to_screen((w - w0) / 2.0, 0.0, rotation)
+        cx, cy = cx + sx, cy + sy
+    elif handle == "left":
+        w = max(LINE_MIN_LEN, min(LINE_MAX_LEN, int(round(w0 - dlx))))
+        sx, sy = _line_vec_to_screen((w0 - w) / 2.0, 0.0, rotation)
+        cx, cy = cx + sx, cy + sy
+    elif handle == "bottom":
+        h = max(LINE_MIN_THICK, min(LINE_MAX_THICK, int(round(h0 + dly))))
+        sx, sy = _line_vec_to_screen(0.0, (h - h0) / 2.0, rotation)
+        cx, cy = cx + sx, cy + sy
+    elif handle == "top":
+        h = max(LINE_MIN_THICK, min(LINE_MAX_THICK, int(round(h0 - dly))))
+        sx, sy = _line_vec_to_screen(0.0, (h0 - h) / 2.0, rotation)
+        cx, cy = cx + sx, cy + sy
+    return pygame.Rect(int(round(cx - w / 2.0)), int(round(cy - h / 2.0)), w, h)
+
+
+def clamp_line_rect(rect: pygame.Rect, rotation: float) -> pygame.Rect:
+    """把（旋转后的）判定线夹在窗口内；线比窗口还长时居中，允许两端贴边。"""
+    rad = math.radians(rotation)
+    c, s = abs(math.cos(rad)), abs(math.sin(rad))
+    hw = (rect.width * c + rect.height * s) / 2.0
+    hh = (rect.width * s + rect.height * c) / 2.0
+    cx = min(max(rect.centerx, hw), WINDOW_W - hw) if hw * 2 <= WINDOW_W else WINDOW_W / 2.0
+    cy = min(max(rect.centery, hh), WINDOW_H - hh) if hh * 2 <= WINDOW_H else WINDOW_H / 2.0
+    out = rect.copy()
+    out.center = (int(round(cx)), int(round(cy)))
+    return out
+
+
+def default_line_rect(index: int = 0) -> pygame.Rect:
+    """新判定线默认放在游玩区底部附近（Phigros 判定线位置），多条时轻微错开。"""
+    r = pygame.Rect(0, 0, LINE_DEFAULT_W, LINE_DEFAULT_H)
+    r.center = (PLAY_AREA.centerx, PLAY_AREA.bottom - 110 + 24 * (index % 5))
+    return clamp_line_rect(r, 0.0)
+
+
+def add_line(lines: list[JudgeLine], color: str = LINE_DEFAULT_COLOR) -> tuple[JudgeLine, str]:
+    """添加一条判定线：默认白，可指定 黄 / 蓝 / 白。"""
+    line = JudgeLine(default_line_rect(len(lines)), color)
+    lines.append(line)
+    return line, f"已添加{line.color}色判定线 · 当前共 {len(lines)} 条"
+
+
+def rotation_from_drag(start_rotation: float, start_angle: float, cur_angle: float) -> float:
+    """旋转手柄拖动结果：角度增量取最短弧，并取反以匹配 pygame 逆时针为正的旋转方向。"""
+    delta = cur_angle - start_angle
+    while delta > 180:
+        delta -= 360
+    while delta < -180:
+        delta += 360
+    return start_rotation - delta
+
+
+def draw_line_handles(screen: pygame.Surface, line: JudgeLine):
+    """编辑模式手柄：白点左右上下四向缩放、橙点旋转、红点删除。"""
+    centers = line_handle_centers(line)
+    r = LINE_HANDLE_R + 2
+    for name, color in (("left", HANDLE_RESIZE), ("right", HANDLE_RESIZE),
+                        ("top", HANDLE_RESIZE), ("bottom", HANDLE_RESIZE),
+                        ("rotate", HANDLE_ROTATE), ("delete", HANDLE_DELETE)):
+        hx, hy = centers[name]
+        aa_circle_box(screen, color, HANDLE_RING, (int(round(hx)), int(round(hy))), r, 2)
+
+
 def random_note_rect(kind: str, assets: dict, rng: random.Random,
                      occupied: list[pygame.Rect], attempts: int = 400) -> pygame.Rect:
     """随机放置：优先无重叠(带6px间距)；空间不足时允许重叠。"""
@@ -1906,13 +2131,16 @@ def scaled_from_drag(start_rect: pygame.Rect, start_mouse: tuple[int, int],
 
 
 def is_hand_cursor(mouse: tuple[int, int], notes: list[NoteKey],
-                   panel_visible: bool, edit_mode: bool = False) -> bool:
-    """悬停界面或编辑模式下的按键 -> 手型光标。"""
+                   panel_visible: bool, edit_mode: bool = False,
+                   lines: list[JudgeLine] | None = None) -> bool:
+    """悬停界面或编辑模式下的按键 / 判定线 -> 手型光标。"""
     rects = [SETTINGS_BTN]
     if panel_visible:
         rects.extend(PANEL_BTNS.values())
     if edit_mode:
         rects.extend(n.rect for n in notes)
+        if any(line_hit(line, mouse) or line_handle_at(line, mouse) for line in lines or []):
+            return True
     return any(r.collidepoint(mouse) for r in rects)
 
 
@@ -2252,13 +2480,21 @@ def draw_dev_panel(screen: pygame.Surface, fonts: dict, state: dict,
 
 def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
                fonts: dict, state: dict, mouse: tuple[int, int], panel_visible: bool,
-               effects: list | None = None, fx_frames: dict | None = None):
+               effects: list | None = None, fx_frames: dict | None = None,
+               lines: list[JudgeLine] | None = None):
     draw_background(screen, state)
+    edit_mode = state.get("edit_mode", False)
+    # 判定线画在按键下层（音符落在判定线上方），编辑手柄同样垫在按键之下
+    for line in lines or []:
+        line.draw(screen)
+    if edit_mode:
+        for line in lines or []:
+            draw_line_handles(screen, line)
     fx_behind = state.get("fx_layer", "后方") == "后方"
     if fx_behind and effects and fx_frames:
         draw_effects(screen, effects, fx_frames, pygame.time.get_ticks())
     for note in notes:
-        note.draw(screen, assets, edit_mode=state.get("edit_mode", False))
+        note.draw(screen, assets, edit_mode=edit_mode)
     if not fx_behind and effects and fx_frames:
         draw_effects(screen, effects, fx_frames, pygame.time.get_ticks())
 
@@ -2290,15 +2526,16 @@ def draw_scene(screen: pygame.Surface, notes: list[NoteKey], assets: dict,
 
 
 def draw_add_panel(screen, fonts, state, mouse):
-    """独立的「添加」浮窗：类型、数量、分布、添加、清空。"""
+    """独立的「添加」浮窗：判定键（类型 / 数量 / 分布）与判定线（颜色 / 添加）。"""
     metrics = panel_metrics("add", state)
     panel = get_panel_rect("add", state)
-    draw_panel_frame(screen, panel, fonts, "添加判定键", mouse, ADD_BTNS["close"])
+    draw_panel_frame(screen, panel, fonts, "添加", mouse, ADD_BTNS["close"])
 
+    draw_section_label(screen, fonts, "判定键", PANEL_X + 16, PANEL_Y + 46)
     for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
         draw_button(screen, ADD_BTNS[key], kind, fonts["label"],
                     selected=state["kind"] == kind, hover=ADD_BTNS[key].collidepoint(mouse))
-    draw_section_label(screen, fonts, "数量", PANEL_X + 16, PANEL_Y + 88)
+    draw_section_label(screen, fonts, "数量", PANEL_X + 16, PANEL_Y + 112)
     draw_button(screen, ADD_BTNS["minus"], "−", fonts["label"],
                 hover=ADD_BTNS["minus"].collidepoint(mouse))
     aa_round_box(screen, FIELD_FILL, FIELD_BORDER, ADD_BTNS["count"], 6)
@@ -2314,6 +2551,14 @@ def draw_add_panel(screen, fonts, state, mouse):
                 hover=ADD_BTNS["add"].collidepoint(mouse))
     draw_button(screen, ADD_BTNS["clear"], "清空", fonts["label"], kind="danger",
                 hover=ADD_BTNS["clear"].collidepoint(mouse))
+
+    draw_section_label(screen, fonts, "判定线", PANEL_X + 16, PANEL_Y + 270)
+    for key, label in ADD_LINE_COLOR_BTNS:
+        draw_button(screen, ADD_BTNS[key], label, fonts["label"],
+                    selected=state.get("line_color", LINE_DEFAULT_COLOR) == label,
+                    hover=ADD_BTNS[key].collidepoint(mouse))
+    draw_button(screen, ADD_BTNS["add_line"], "添加判定线", fonts["label"],
+                hover=ADD_BTNS["add_line"].collidepoint(mouse))
     draw_status_text(screen, fonts, state, panel, PANEL_Y + metrics["status_y"])
 
 
@@ -2683,11 +2928,12 @@ def handle_bg_click(state: dict, mouse: tuple[int, int],
 
 def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
                        assets: dict, rng: random.Random,
-                       sounds: dict | None = None, resources: dict | None = None) -> bool:
+                       sounds: dict | None = None, resources: dict | None = None,
+                       lines: list | None = None) -> bool:
     """按当前显示的面板分派点击。"""
     name = state.get("panel_name") or state.get("panel") or "settings"
     if name == "add":
-        return handle_add_click(state, mouse, notes, assets, rng, sounds)
+        return handle_add_click(state, mouse, notes, assets, rng, sounds, lines)
     if name == "bg":
         return handle_bg_click(state, mouse, sounds)
     return handle_settings_panel_click(state, mouse, sounds, resources)
@@ -2695,8 +2941,11 @@ def handle_panel_click(state: dict, mouse: tuple[int, int], notes: list,
 
 def handle_add_click(state: dict, mouse: tuple[int, int], notes: list,
                      assets: dict, rng: random.Random,
-                     sounds: dict | None = None) -> bool:
-    """添加浮窗：类型 / 数量 / 分布 / 添加 / 清空。"""
+                     sounds: dict | None = None,
+                     lines: list | None = None) -> bool:
+    """添加浮窗：判定键（类型 / 数量 / 分布 / 添加 / 清空）与判定线（颜色 / 添加）。"""
+    if lines is None:
+        lines = state.setdefault("lines", [])
     for key, kind in (("tap", "Tap"), ("drag", "Drag"), ("flick", "Flick")):
         if ADD_BTNS[key].collidepoint(mouse):
             state["kind"] = kind
@@ -2741,8 +2990,20 @@ def handle_add_click(state: dict, mouse: tuple[int, int], notes: list,
         return True
     if ADD_BTNS["clear"].collidepoint(mouse):
         notes.clear()
-        state["status"] = "已清空 · 0 个按键"
+        lines.clear()
+        state["status"] = "已清空 · 0 个按键 · 0 条判定线"
         play_sound(sounds, "back")
+        return True
+    for key, label in ADD_LINE_COLOR_BTNS:
+        if ADD_BTNS[key].collidepoint(mouse):
+            state["line_color"] = label
+            play_sound(sounds, "click")
+            return True
+    if ADD_BTNS["add_line"].collidepoint(mouse):
+        _, state["status"] = add_line(lines, state.get("line_color", LINE_DEFAULT_COLOR))
+        state["pinned"] = True
+        state["panel"] = "add"
+        play_sound(sounds, "click")
         return True
     if ADD_BTNS["close"].collidepoint(mouse):
         state["panel"] = None
@@ -2808,7 +3069,7 @@ def handle_settings_panel_click(state: dict, mouse: tuple[int, int],
     if SETTINGS_BTNS["edit"].collidepoint(mouse):
         entering = not state.get("edit_mode", False)
         state["edit_mode"] = entering
-        state["status"] = ("编辑模式：拖动按键移动 / 拖白点等比缩放"
+        state["status"] = ("编辑模式：拖动按键/判定线移动 · 拖白点缩放（判定线左右加长 / 上下变粗）"
                            if entering else "已退出编辑模式")
         play_sound(sounds, "click" if entering else "back")
         return True
@@ -2885,6 +3146,36 @@ def handle_note_click(state: dict, notes: list[NoteKey],
                 notes.remove(note)
                 _cleanup_note_state(state, note)
                 state["status"] = f"已击打并移除 {note.kind} · 当前共 {len(notes)} 个"
+            return True
+    return False
+
+
+def handle_line_click(state: dict, lines: list[JudgeLine], mouse: tuple[int, int],
+                      sounds: dict | None = None) -> bool:
+    """编辑模式下的判定线交互：删除 / 旋转 / 四向缩放 / 拖动；非编辑模式不响应。
+
+    每根线的手柄都随自身旋转，命中优先级：删除 → 旋转 → 四向缩放 → 线身拖动。
+    """
+    if not state.get("edit_mode"):
+        return False
+    for line in reversed(lines):
+        handle = line_handle_at(line, mouse)
+        if handle == "delete":
+            lines.remove(line)
+            state["status"] = f"已删除判定线 · 当前共 {len(lines)} 条"
+            play_sound(sounds, "back")
+            return True
+        if handle == "rotate":
+            cx, cy = line_center(line)
+            state["line_rotate"] = (line, math.degrees(math.atan2(
+                mouse[1] - cy, mouse[0] - cx)), line.rotation)
+            return True
+        if handle in ("left", "right", "top", "bottom"):
+            state["line_resize"] = (line, handle, line.rect.copy(), line.rotation, mouse)
+            return True
+        if line_hit(line, mouse):
+            cx, cy = line_center(line)
+            state["line_drag"] = (line, mouse[0] - cx, mouse[1] - cy)
             return True
     return False
 
@@ -2985,12 +3276,15 @@ def main():
     fx_frames = load_hit_fx()
     resources = {"assets": assets, "sounds": sounds, "fx": fx_frames}
     notes: list[NoteKey] = []
+    lines: list[JudgeLine] = []
     effects: list[HitEffect] = []
     state = {"kind": "Tap", "count": 1, "mode": "random", "pinned": False,
              "hide_at": 0.0, "status": "0 个按键 · 悬停设置开始添加",
              "fx_color": "随机", "fx_layer": "后方", "delete_on_click": False,
              "edit_mode": False, "pack_name": active_pack_name(),
+             "line_color": LINE_DEFAULT_COLOR,
              "drag": None, "resize": None, "rotate": None, "cursor": None,
+             "line_drag": None, "line_resize": None, "line_rotate": None,
              "mouse_down": False, "flick_fired": set(), "flick_armed": set(),
              "press_path": 0.0, "drag_last": {}, "flick_seg": {},
              "dev_mode": False, "dev_taps": 0, "dev_tap_at": 0.0, "fps": 0.0,
@@ -3059,9 +3353,11 @@ def main():
                 elif BG_BTN.collidepoint(mouse):
                     handle_top_button(state, "bg", sounds)
                 elif panel_visible and handle_panel_click(state, mouse, notes, assets, rng, sounds,
-                                                          resources):
+                                                          resources, lines):
                     pass
                 elif handle_note_click(state, notes, mouse, sounds, effects, rng, assets):
+                    pass
+                elif handle_line_click(state, lines, mouse, sounds):
                     pass
             elif event.type == pygame.MOUSEMOTION and state.get("bg_slider"):
                 # 事件驱动跟手：用事件自带坐标，避免帧首 get_pos() 慢一拍
@@ -3078,6 +3374,12 @@ def main():
                 state["drag"] = None
                 state["resize"] = None
                 state["rotate"] = None
+                if state.get("line_rotate"):      # 松手后把旋转过的线收回窗口内
+                    rotated = state["line_rotate"][0]
+                    rotated.rect = clamp_line_rect(rotated.rect, rotated.rotation)
+                state["line_drag"] = None
+                state["line_resize"] = None
+                state["line_rotate"] = None
                 if state.get("bg_slider"):
                     # 松手即落盘并释放，不依赖下一帧的 get_pressed() 采样
                     state["bg_slider"] = None
@@ -3103,12 +3405,22 @@ def main():
             note, start_angle, start_rotation = state["rotate"]
             cx, cy = note_center(note)
             cur = math.degrees(math.atan2(mouse[1] - cy, mouse[0] - cx))
-            delta = cur - start_angle
-            while delta > 180:      # 跨 ±180° 时取最短弧，保证 360° 连续无限旋转
-                delta -= 360
-            while delta < -180:
-                delta += 360
-            note.rotation = start_rotation + delta
+            note.rotation = rotation_from_drag(start_rotation, start_angle, cur)
+        # 判定线：拖动线身 / 四向缩放（左右加长、上下变粗）/ 旋转
+        if state.get("line_drag"):
+            line, ox, oy = state["line_drag"]
+            target = line.rect.copy()
+            target.center = (int(round(mouse[0] - ox)), int(round(mouse[1] - oy)))
+            line.rect = clamp_line_rect(target, line.rotation)
+        if state.get("line_resize"):
+            line, handle, start_rect, start_rot, start_mouse = state["line_resize"]
+            line.rect = clamp_line_rect(
+                resize_line_rect(start_rect, start_rot, handle, start_mouse, mouse), start_rot)
+        if state.get("line_rotate"):
+            line, start_angle, start_rotation = state["line_rotate"]
+            cx, cy = line_center(line)
+            cur = math.degrees(math.atan2(mouse[1] - cy, mouse[0] - cx))
+            line.rotation = rotation_from_drag(start_rotation, start_angle, cur) % 360
 
         mark_hint_states(notes, assets=assets)
         now_ticks = pygame.time.get_ticks()
@@ -3134,13 +3446,13 @@ def main():
         panel_visible = panel_name is not None
 
         want_cursor = pygame.SYSTEM_CURSOR_HAND if is_hand_cursor(
-            mouse, notes, panel_visible, state["edit_mode"]) else pygame.SYSTEM_CURSOR_ARROW
+            mouse, notes, panel_visible, state["edit_mode"], lines) else pygame.SYSTEM_CURSOR_ARROW
         if want_cursor != state["cursor"]:
             pygame.mouse.set_cursor(want_cursor)
             state["cursor"] = want_cursor
 
         draw_scene(screen, notes, assets, fonts, state, mouse, panel_visible,
-                   effects, fx_frames)
+                   effects, fx_frames, lines)
         state["fps"] = clock.get_fps()
         if state.get("dev_mode"):
             if dev_win is None:

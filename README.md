@@ -1,6 +1,6 @@
 # PhigrosNote
 
-一个 Phigros 风格的**判定键摆盘与音效演示工具**：在画布上摆放 Tap / Drag / Flick 判定键，同一水平线自动切换为「双押提示」样式，支持拖动、等比缩放、真实判定音效、击打特效、自定义资源包与自定义背景。
+一个 Phigros 风格的**判定键摆盘与音效演示工具**：在画布上摆放 Tap / Drag / Flick 判定键与可自由编辑的判定线，同一水平线自动切换为「双押提示」样式，支持拖动、等比缩放、真实判定音效、击打特效、自定义资源包与自定义背景。
 
 > 仅用于学习、制谱示意、视频封面与整活，非游戏本体。内置默认素材版权归 Pigeon Games 所有。
 
@@ -16,10 +16,19 @@
   - Drag：鼠标按下状态下经过按键持续触发（0.08 秒限频）
   - Flick：按住向任意方向滑动才触发，一次按下可连续多次滑动；停住约 0.12 秒或反向划动（夹角 >120°）算新的一次滑动
 
+### 判定线
+- **添加**：添加面板「判定线」区选黄 / 蓝 / 白三色后点「添加判定线」；默认落在游玩区底部，多条自动上下错开
+- **绘制**：所选颜色的圆角横条 + 柔光 + 顶部高光，画在按键下层；核心粗细 = 矩形高度，发光不计入粗细
+- **编辑**（编辑模式下每根线独立操作，手柄随线一起旋转）：
+  - 左 / 右白点：拖动只改长度、不改粗细，对侧一端固定
+  - 上 / 下白点：拖动只改粗细、不改长度，对侧一边固定
+  - 橙点：360° 旋转，拖动的线端跟随鼠标
+  - 红点：单独删除该线；拖动线身可移动（自动夹在窗口内）
+
 ### 视觉与反馈
 - **击打特效**：30 帧特效图集，颜色可选黄 / 蓝 / 随机，层级可切「按键后方 / 按键前方」，可选击打后删除按键（Tap / Drag / Flick 全部生效）
 - **开发者模式**：3 秒内连点「添加」面板的数量框 10 次开启（无可见按钮）；开启后设置面板才出现「关闭开发者模式」按钮，并弹出独立 Windows 调试窗口（900×720，长文本完整折行不省略），含当前图信息、缓存命中、蒙版 HSV、按键统计、FPS 与带时间戳的实时日志；关闭调试窗口即退出开发者模式，普通界面不受影响
-- **编辑模式**：设置 →「编辑」后，拖按键移动、右下白点等比缩放、顶部橙点 360° 无限旋转、左上红点单独删除该键
+- **编辑模式**：设置 →「编辑」后，拖按键移动、右下白点等比缩放、顶部橙点 360° 无限旋转、左上红点单独删除该键；判定线同样支持拖动、四向白点缩放（左右加长 / 上下变粗）、橙点旋转与红点删除
 - **绿色提示**：各浮窗底部操作提示自动换行、2 秒后淡出，不再超出边框；灰色操作提示同样按宽度折行，浮窗高度按内容自适应（内容放得下就紧凑，提示换行或状态出现时才加高，消失后自动收紧）
 - **自定义背景**：本地图片（Windows 原生对话框，支持 png/jpg/bmp/webp）、六种适应模式（填充 / 适应 / 拉伸 / 平铺 / 居中 / 跨区）、颜色蒙版（色号输入 + **亮度 / 饱和度 / 颜色三滑条** + 默认按钮，双向同步）、真毛玻璃（PIL 高斯模糊 + 提亮提饱和，强度精度 0.01）、六个滑块（亮度 / 饱和度 / 颜色 / 蒙版不透明度 / 毛玻璃强度 / 背景不透明度）
   - 色号支持 6 位（如 `1E90FF`）与 3 位简写（如 `abc` → `#AABBCC`）；按物理键码录入大写字母 / 数字，符号不键入，中文输入法下也能一次按下即录入
@@ -35,7 +44,7 @@
 ### 窗口
 - 1440×810（16:9），DPI 感知、自动居中，F11 全屏
 - 三块独立浮窗：设置 / 添加 / 背景，均为悬停浮出 + 点击常驻，关闭（×）播返回音效
-- 所有按钮、圆点、面板边框统一抗锯齿渲染，文字用显式微软雅黑 TTF，清晰锐利
+- 所有按钮、圆点、面板边框统一抗锯齿渲染，中文用显式微软雅黑 TTF、拉丁与数字用 Saira Bold，3× 超采样混合渲染，清晰锐利
 
 ## 运行
 
@@ -76,7 +85,7 @@ PhigrosNote/
 │  └─ Saira-Variable.ttf    # 拉丁字符 / 数字字体（Saira Bold）
 └─ src/
    ├─ PhigrosNote.py        # 主程序
-   ├─ test_logic.py         # 逻辑回归测试（74 项）
+   ├─ test_logic.py         # 逻辑回归测试（80 项）
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller 配置
    └─ icon.ico              # exe 图标
@@ -113,7 +122,7 @@ python -m unittest test_logic test_bug_panel_hover -q
 
 # PhigrosNote (English)
 
-A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / Flick notes on the canvas; notes on the same horizontal line automatically switch to the "simultaneous hit" style; supports dragging, proportional scaling, real hit sounds, hit effects, custom resource packs and custom backgrounds.
+A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / Flick notes and freely editable judgment lines on the canvas; notes on the same horizontal line automatically switch to the "simultaneous hit" style; supports dragging, proportional scaling, real hit sounds, hit effects, custom resource packs and custom backgrounds.
 
 > For study, chart mockups, video covers and fun only — not the game itself. Bundled default assets are copyrighted by Pigeon Games.
 
@@ -129,10 +138,19 @@ A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / F
   - Drag: triggers continuously while the mouse button is held and moves over the note (0.08s rate limit)
   - Flick: requires holding and sliding in any direction; multiple slides per press; pausing for ~0.12s or reversing (angle >120°) counts as a new slide
 
+### Judgment lines
+- **Add**: in the Add panel's "Judgment line" section choose yellow / blue / white, then click "Add judgment line"; new lines appear near the bottom of the play area and cascade vertically when there are several
+- **Rendering**: a rounded bar in the chosen color with soft glow and a top highlight, drawn beneath notes; core thickness equals the rect height, glow is not counted in thickness
+- **Edit** (each line is edited independently in edit mode; handles rotate with the line):
+  - Left / right white dots: drag to change length only (thickness unchanged), the opposite end stays anchored
+  - Top / bottom white dots: drag to change thickness only (length unchanged), the opposite edge stays anchored
+  - Orange dot: 360° rotation, the dragged end follows the mouse
+  - Red dot: delete that line; drag the line body to move it (automatically clamped inside the window)
+
 ### Visuals & feedback
 - **Hit effects**: 30-frame effect atlas; color yellow / blue / random; layer behind / in front of notes; optional delete-on-hit (works for Tap / Drag / Flick)
 - **Developer mode**: tap the count box in the "Add" panel 10 times within 3 seconds to toggle (no visible button); once enabled, the settings panel shows a "Disable developer mode" button and an independent Windows debug window opens (900×720, long text fully wrapped without ellipsis) showing current image info, cache hits, mask HSV, note statistics, FPS and a timestamped live log; closing the debug window exits developer mode, and the normal UI is unaffected
-- **Edit mode**: Settings → "Edit", then drag notes to move, drag the bottom-right white dot to scale proportionally, drag the top orange dot to rotate 360° endlessly, click the top-left red dot to delete that note
+- **Edit mode**: Settings → "Edit", then drag notes to move, drag the bottom-right white dot to scale proportionally, drag the top orange dot to rotate 360° endlessly, click the top-left red dot to delete that note; judgment lines support dragging, four-way white-dot resizing (left / right lengthen, top / bottom thicken), orange-dot rotation and red-dot deletion
 - **Green status hints**: bottom hints of every panel wrap automatically and fade out after 2 seconds, never overflowing the border; gray operation hints wrap by width too, and panel height adapts to content (compact when it fits, grows only when hints wrap or a status appears, shrinks back when it disappears)
 - **Custom background**: local image (native Windows dialog; png/jpg/bmp/webp), six fit modes (fill / fit / stretch / tile / center / span), color mask (hex input + **brightness / saturation / hue sliders** + default button, two-way sync), real frosted glass (PIL Gaussian blur + brightness/saturation boost, 0.01 intensity precision), six sliders (brightness / saturation / hue / mask opacity / blur strength / background opacity)
   - Hex accepts 6 digits (e.g. `1E90FF`) and 3-digit shorthand (e.g. `abc` → `#AABBCC`); uses physical key codes for uppercase letters and digits, symbols are ignored, so a single press works even with a Chinese IME
@@ -148,7 +166,7 @@ A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / F
 ### Window
 - 1440×810 (16:9), DPI aware, auto-centered, F11 fullscreen
 - Three independent floating panels: Settings / Add / Background — hover to show, click to pin; closing (×) plays a back sound
-- All buttons, dots and panel borders are anti-aliased; text uses an explicit Microsoft YaHei TTF for crisp rendering
+- All buttons, dots and panel borders are anti-aliased; Chinese text uses an explicit Microsoft YaHei TTF and Latin / digits use Saira Bold, mixed at 3× supersampling for crisp rendering
 
 ## Run
 
@@ -189,7 +207,7 @@ PhigrosNote/
 │  └─ Saira-Variable.ttf    # Latin / numeric font (Saira Bold)
 └─ src/
    ├─ PhigrosNote.py        # Main program
-   ├─ test_logic.py         # Logic regression tests (74 cases)
+   ├─ test_logic.py         # Logic regression tests (80 cases)
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller configuration
    └─ icon.ico              # exe icon
