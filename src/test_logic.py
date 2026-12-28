@@ -1303,13 +1303,22 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertIn("已删除判定线", state["status"])
 
     def test_84_line_draw_colors_and_edit_handles(self):
-        """判定线按黄/蓝/白三色绘制，编辑模式显示手柄，非编辑模式无手柄。"""
+        """判定线照原版：黄 #FEFFA9 / 蓝 #A2EEFF / 白 #FFFFFF 纯色实心平头矩形，无圆角无发光；编辑模式显示手柄。"""
+        self.assertEqual(app.LINE_COLORS, {"黄": (254, 255, 169), "蓝": (162, 238, 255),
+                                           "白": (255, 255, 255)})
         for color in ("黄", "蓝", "白"):
             line = app.JudgeLine(pygame.Rect(300, 400, 500, 20), color)
             surf = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
             line.draw(surf)
             self.assertEqual(surf.get_at((550, 410))[:3], app.LINE_COLORS[color])
-            self.assertEqual(surf.get_at((298, 410))[:3], (0, 0, 0))  # 发光不横向溢出
+            self.assertEqual(surf.get_at((300, 400))[:3], app.LINE_COLORS[color])   # 左上角尖角，不平滑成圆角
+            self.assertEqual(surf.get_at((799, 419))[:3], app.LINE_COLORS[color])   # 右下角尖角
+            self.assertEqual(surf.get_at((298, 410))[:3], (0, 0, 0))                # 两端平头，不横向溢出
+            self.assertEqual(surf.get_at((550, 398))[:3], (0, 0, 0))                # 无发光 / 无高光
+            self.assertEqual(app.default_line_rect().size,
+                             (app.LINE_DEFAULT_W, app.LINE_DEFAULT_H))
+            self.assertGreaterEqual(app.LINE_DEFAULT_W, app.WINDOW_W - 160)         # 原版长线：横贯画面
+            self.assertLessEqual(app.LINE_DEFAULT_H, 8)                             # 原版细线：约 0.75% 屏高
         fonts = app.make_fonts()
         assets = app.load_assets()
         line = app.JudgeLine(pygame.Rect(300, 400, 500, 20), "蓝")

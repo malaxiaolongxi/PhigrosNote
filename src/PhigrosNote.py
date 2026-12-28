@@ -293,16 +293,17 @@ HANDLE_RING = (14, 18, 24)              # 编辑手柄深色外环（与亮色�
 HANDLE_DELETE = (226, 84, 76)
 HANDLE_ROTATE = (255, 198, 94)
 HANDLE_RESIZE = (255, 255, 255)
-# 判定线：三色可选，默认白色；核心厚度等于 rect 高度（发光向外扩散，不计入粗细）
-LINE_COLORS = {"黄": (255, 212, 88), "蓝": (96, 190, 255), "白": (242, 249, 255)}
+# 判定线：照搬 Phigros 原版 —— 纯色实心长条（line.png 4000×5 白条），平头无圆角、无发光；
+# 颜色取原版 FC/AP 指示色：黄 #FEFFA9 / 蓝 #A2EEFF / 白 #FFFFFF。
+LINE_COLORS = {"黄": (254, 255, 169), "蓝": (162, 238, 255), "白": (255, 255, 255)}
 LINE_COLOR_NAMES = ("黄", "蓝", "白")
 LINE_DEFAULT_COLOR = "白"
-LINE_DEFAULT_W, LINE_DEFAULT_H = 560, 14
-LINE_MIN_LEN, LINE_MAX_LEN = 80, 1280
-LINE_MIN_THICK, LINE_MAX_THICK = 4, 64
+# 原版判定线宽约 2.96 倍屏宽（4000/1350），粗约 0.75% 屏高；窗口内默认铺满大部分宽度，便于手柄编辑
+LINE_DEFAULT_W, LINE_DEFAULT_H = WINDOW_W - 120, 6
+LINE_MIN_LEN, LINE_MAX_LEN = 80, WINDOW_W - 40
+LINE_MIN_THICK, LINE_MAX_THICK = 2, 64
 LINE_HANDLE_R = 6                       # 判定线手柄实心半径（绘制外环 +2，热区 +4）
 LINE_HANDLE_MARGIN = 14                 # 手柄被夹在窗口内的最小边距（超长线旋转后仍可操作）
-LINE_PAD_X, LINE_PAD_Y = 8, 12          # 发光层外扩像素
 
 
 def enable_dpi_awareness():
@@ -1845,30 +1846,11 @@ def note_center(note: NoteKey) -> tuple[float, float]:
 
 # ---------- 判定线 ----------
 def _line_surface(w: int, h: int, color_name: str) -> pygame.Surface:
-    """生成判定线贴图：实心圆角条 + 多层柔光 + 顶部高光；超采样后缩回避免锯齿。"""
+    """原版判定线贴图：纯色实心矩形（平头、直角、无发光无高光），对应 Phigros 默认 line.png。"""
     col = LINE_COLORS.get(color_name, LINE_COLORS[LINE_DEFAULT_COLOR])
-    r, g, b = col
-    pad_x, pad_y = LINE_PAD_X, LINE_PAD_Y
-    ss = 3 if w <= 320 else 2
-    sw, sh = (w + 2 * pad_x) * ss, (h + 2 * pad_y) * ss
-    out = pygame.Surface((sw, sh), pygame.SRCALPHA)
-    core_x, core_y, core_w, core_h = pad_x * ss, pad_y * ss, w * ss, h * ss
-
-    def layer(color, rect, radius):
-        tmp = pygame.Surface((sw, sh), pygame.SRCALPHA)
-        pygame.draw.rect(tmp, color, rect, border_radius=max(1, int(radius)))
-        out.blit(tmp, (0, 0))
-
-    for grow, alpha in ((pad_y, 26), (pad_y * 2 // 3, 42), (pad_y // 3, 68)):
-        gr = pygame.Rect(core_x, core_y - grow * ss, core_w, core_h + 2 * grow * ss)
-        layer((r, g, b, alpha), gr, gr.h // 2)
-    layer((r, g, b, 255), pygame.Rect(core_x, core_y, core_w, core_h), core_h // 2)
-    if core_h >= 4 * ss:      # 顶部一条柔和高光，让线条有厚度感
-        hl_h = max(ss, int(core_h * 0.26))
-        hl = pygame.Rect(core_x + core_h // 2, core_y + int(core_h * 0.18),
-                         max(1, core_w - core_h), hl_h)
-        layer((255, 255, 255, 64 if color_name != "白" else 110), hl, hl_h // 2)
-    return pygame.transform.smoothscale(out, (w + 2 * pad_x, h + 2 * pad_y))
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    surf.fill((*col, 255))
+    return surf
 
 
 class JudgeLine:
@@ -2018,9 +2000,9 @@ def clamp_line_rect(rect: pygame.Rect, rotation: float) -> pygame.Rect:
 
 
 def default_line_rect(index: int = 0) -> pygame.Rect:
-    """新判定线默认放在游玩区底部附近（Phigros 判定线位置），多条时轻微错开。"""
+    """新判定线默认横贯画面底部附近（Phigros 判定线位置），多条时轻微错开。"""
     r = pygame.Rect(0, 0, LINE_DEFAULT_W, LINE_DEFAULT_H)
-    r.center = (PLAY_AREA.centerx, PLAY_AREA.bottom - 110 + 24 * (index % 5))
+    r.center = (WINDOW_W // 2, PLAY_AREA.bottom - 110 + 24 * (index % 5))
     return clamp_line_rect(r, 0.0)
 
 

@@ -17,8 +17,8 @@
   - Flick：按住向任意方向滑动才触发，一次按下可连续多次滑动；停住约 0.12 秒或反向划动（夹角 >120°）算新的一次滑动
 
 ### 判定线
-- **添加**：添加面板「判定线」区选黄 / 蓝 / 白三色后点「添加判定线」；默认落在游玩区底部，多条自动上下错开
-- **绘制**：所选颜色的圆角横条 + 柔光 + 顶部高光，画在按键下层；核心粗细 = 矩形高度，发光不计入粗细
+- **添加**：添加面板「判定线」区选黄 / 蓝 / 白三色后点「添加判定线」；默认横贯画面底部附近（原版判定线位置与长度比例），多条自动上下错开
+- **绘制**：复刻 Phigros 原版判定线——纯色实心平头细长矩形（无圆角、无发光、无高光），对应原版 `line.png`（4000×5 白条）；颜色取原版 FC/AP 指示色：黄 `#FEFFA9`、蓝 `#A2EEFF`、白 `#FFFFFF`；画在按键下层，粗细 = 矩形高度
 - **编辑**（编辑模式下每根线独立操作，手柄随线一起旋转）：
   - 左 / 右白点：拖动只改长度、不改粗细，对侧一端固定
   - 上 / 下白点：拖动只改粗细、不改长度，对侧一边固定
@@ -139,8 +139,8 @@ A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / F
   - Flick: requires holding and sliding in any direction; multiple slides per press; pausing for ~0.12s or reversing (angle >120°) counts as a new slide
 
 ### Judgment lines
-- **Add**: in the Add panel's "Judgment line" section choose yellow / blue / white, then click "Add judgment line"; new lines appear near the bottom of the play area and cascade vertically when there are several
-- **Rendering**: a rounded bar in the chosen color with soft glow and a top highlight, drawn beneath notes; core thickness equals the rect height, glow is not counted in thickness
+- **Add**: in the Add panel's "Judgment line" section choose yellow / blue / white, then click "Add judgment line"; new lines span most of the screen width near the bottom (matching the original line's placement and length ratio) and cascade vertically when there are several
+- **Rendering**: faithful to the original Phigros judgment line — a flat, square-ended solid rectangle with no rounding, glow or highlight, matching `line.png` (a 4000×5 white bar); colors use the original FC/AP indicator palette: yellow `#FEFFA9`, blue `#A2EEFF`, white `#FFFFFF`; drawn beneath notes with thickness equal to the rect height
 - **Edit** (each line is edited independently in edit mode; handles rotate with the line):
   - Left / right white dots: drag to change length only (thickness unchanged), the opposite end stays anchored
   - Top / bottom white dots: drag to change thickness only (length unchanged), the opposite edge stays anchored
