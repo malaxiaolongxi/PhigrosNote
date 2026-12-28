@@ -17,18 +17,18 @@
   - Flick：按住向任意方向滑动才触发，一次按下可连续多次滑动；停住约 0.12 秒或反向划动（夹角 >120°）算新的一次滑动
 
 ### 判定线
-- **添加**：添加面板「判定线」区选黄 / 蓝 / 白三色后点「添加判定线」；默认横贯画面底部附近（原版判定线位置与长度比例），多条自动上下错开
-- **绘制**：复刻 Phigros 原版判定线——纯色实心平头细长矩形（无圆角、无发光、无高光），对应原版 `line.png`（4000×5 白条）；颜色取原版 FC/AP 指示色：黄 `#FEFFA9`、蓝 `#A2EEFF`、白 `#FFFFFF`；画在按键下层，粗细 = 矩形高度
-- **编辑**（编辑模式下每根线独立操作，手柄随线一起旋转）：
-  - 左 / 右白点：拖动只改长度、不改粗细，对侧一端固定
-  - 上 / 下白点：拖动只改粗细、不改长度，对侧一边固定
-  - 橙点：360° 旋转，拖动的线端跟随鼠标
-  - 红点：单独删除该线；拖动线身可移动（自动夹在窗口内）
+- **添加**：添加面板「判定线」区选黄 / 蓝 / 白三色后点「添加判定线」；默认放在画面底部附近（原版判定线位置），多条自动上下错开；判定线默认**无限长**（长度远大于窗口对角线，任意旋转角度甚至对角线摆放都超出屏幕很多）
+- **绘制**：复刻 Phigros 原版判定线——纯色实心细长条（无圆角、无发光、无高光），颜色取原版 FC/AP 指示色：黄 `#FEFFA9`、蓝 `#A2EEFF`、白 `#FFFFFF`；画在按键下层，粗细 = 矩形高度；无限长线段按当前角度裁剪到窗口绘制
+- **编辑**（编辑模式下每根线独立操作，手柄随线一起旋转；**已移除左右改长度手柄**，长度恒为无限长）：
+  - 上 / 下白点：拖动只改粗细（2～64px），对侧一边固定
+  - 橙点：360° 旋转，线方向跟随鼠标
+  - 红点：单独删除该线；拖动线身可移动（中心自动夹在窗口内）
+  - 删除 / 旋转手柄位于线中心两侧固定偏移处；线靠近窗口边缘时整组手柄平移回窗口内，避免重叠点不到
 
 ### 视觉与反馈
 - **击打特效**：30 帧特效图集，颜色可选黄 / 蓝 / 随机，层级可切「按键后方 / 按键前方」，可选击打后删除按键（Tap / Drag / Flick 全部生效）
 - **开发者模式**：3 秒内连点「添加」面板的数量框 10 次开启（无可见按钮）；开启后设置面板才出现「关闭开发者模式」按钮，并弹出独立 Windows 调试窗口（900×720，长文本完整折行不省略），含当前图信息、缓存命中、蒙版 HSV、按键统计、FPS 与带时间戳的实时日志；关闭调试窗口即退出开发者模式，普通界面不受影响
-- **编辑模式**：设置 →「编辑」后，拖按键移动、右下白点等比缩放、顶部橙点 360° 无限旋转、左上红点单独删除该键；判定线同样支持拖动、四向白点缩放（左右加长 / 上下变粗）、橙点旋转与红点删除
+- **编辑模式**：设置 →「编辑」后，拖按键移动、右下白点等比缩放、顶部橙点 360° 无限旋转、左上红点单独删除该键；判定线支持拖动、上下白点调粗细、橙点旋转与红点删除（长度无限，不可拉长）
 - **绿色提示**：各浮窗底部操作提示自动换行、2 秒后淡出，不再超出边框；灰色操作提示同样按宽度折行，浮窗高度按内容自适应（内容放得下就紧凑，提示换行或状态出现时才加高，消失后自动收紧）
 - **自定义背景**：本地图片（Windows 原生对话框，支持 png/jpg/bmp/webp）、六种适应模式（填充 / 适应 / 拉伸 / 平铺 / 居中 / 跨区）、颜色蒙版（色号输入 + **亮度 / 饱和度 / 颜色三滑条** + 默认按钮，双向同步）、真毛玻璃（PIL 高斯模糊 + 提亮提饱和，强度精度 0.01）、六个滑块（亮度 / 饱和度 / 颜色 / 蒙版不透明度 / 毛玻璃强度 / 背景不透明度）
   - 色号支持 6 位（如 `1E90FF`）与 3 位简写（如 `abc` → `#AABBCC`）；按物理键码录入大写字母 / 数字，符号不键入，中文输入法下也能一次按下即录入
@@ -42,7 +42,7 @@
 - 未导入时显示「默认」，随时可切回
 
 ### 窗口
-- 1440×810（16:9），DPI 感知、自动居中，F11 全屏
+- 1440×810（16:9），DPI 感知、自动居中；F11 全屏（按桌面分辨率等比缩放逻辑画面，不切换显示器模式，按住 F11 不连发、不再闪动）
 - 三块独立浮窗：设置 / 添加 / 背景，均为悬停浮出 + 点击常驻，关闭（×）播返回音效
 - 所有按钮、圆点、面板边框统一抗锯齿渲染，中文用显式微软雅黑 TTF、拉丁与数字用 Saira Bold，3× 超采样混合渲染，清晰锐利
 
@@ -102,7 +102,7 @@ PhigrosNote/
 │  └─ PhigrosNoteSetup.spec # PyInstaller 配置
 └─ src/
    ├─ PhigrosNote.py        # 主程序
-   ├─ test_logic.py         # 逻辑回归测试（81 项）
+   ├─ test_logic.py         # 逻辑回归测试（82 项）
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller 配置
    └─ icon.ico              # exe 图标
@@ -156,18 +156,18 @@ A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / F
   - Flick: requires holding and sliding in any direction; multiple slides per press; pausing for ~0.12s or reversing (angle >120°) counts as a new slide
 
 ### Judgment lines
-- **Add**: in the Add panel's "Judgment line" section choose yellow / blue / white, then click "Add judgment line"; new lines span most of the screen width near the bottom (matching the original line's placement and length ratio) and cascade vertically when there are several
-- **Rendering**: faithful to the original Phigros judgment line — a flat, square-ended solid rectangle with no rounding, glow or highlight, matching `line.png` (a 4000×5 white bar); colors use the original FC/AP indicator palette: yellow `#FEFFA9`, blue `#A2EEFF`, white `#FFFFFF`; drawn beneath notes with thickness equal to the rect height
-- **Edit** (each line is edited independently in edit mode; handles rotate with the line):
-  - Left / right white dots: drag to change length only (thickness unchanged), the opposite end stays anchored
-  - Top / bottom white dots: drag to change thickness only (length unchanged), the opposite edge stays anchored
-  - Orange dot: 360° rotation, the dragged end follows the mouse
-  - Red dot: delete that line; drag the line body to move it (automatically clamped inside the window)
+- **Add**: in the Add panel's "Judgment line" section choose yellow / blue / white, then click "Add judgment line"; new lines appear near the bottom (matching the original line's placement) and cascade vertically when there are several; lines are **infinitely long** by default (far longer than the window diagonal, so any rotation — even diagonal — extends well beyond the screen)
+- **Rendering**: faithful to the original Phigros judgment line — a flat, solid bar with no rounding, glow or highlight; colors use the original FC/AP indicator palette: yellow `#FEFFA9`, blue `#A2EEFF`, white `#FFFFFF`; drawn beneath notes with thickness equal to the rect height; the infinite line is clipped to the window at its current angle
+- **Edit** (each line is edited independently in edit mode; handles rotate with the line; **left / right length handles removed**, length is always infinite):
+  - Top / bottom white dots: drag to change thickness only (2–64px), the opposite edge stays anchored
+  - Orange dot: 360° rotation, line direction follows the mouse
+  - Red dot: delete that line; drag the line body to move it (center clamped inside the window)
+  - Delete / rotate handles sit at fixed offsets from the line center; when the line nears a window edge the whole handle group shifts back inside so handles never overlap or become unclickable
 
 ### Visuals & feedback
 - **Hit effects**: 30-frame effect atlas; color yellow / blue / random; layer behind / in front of notes; optional delete-on-hit (works for Tap / Drag / Flick)
 - **Developer mode**: tap the count box in the "Add" panel 10 times within 3 seconds to toggle (no visible button); once enabled, the settings panel shows a "Disable developer mode" button and an independent Windows debug window opens (900×720, long text fully wrapped without ellipsis) showing current image info, cache hits, mask HSV, note statistics, FPS and a timestamped live log; closing the debug window exits developer mode, and the normal UI is unaffected
-- **Edit mode**: Settings → "Edit", then drag notes to move, drag the bottom-right white dot to scale proportionally, drag the top orange dot to rotate 360° endlessly, click the top-left red dot to delete that note; judgment lines support dragging, four-way white-dot resizing (left / right lengthen, top / bottom thicken), orange-dot rotation and red-dot deletion
+- **Edit mode**: Settings → "Edit", then drag notes to move, drag the bottom-right white dot to scale proportionally, drag the top orange dot to rotate 360° endlessly, click the top-left red dot to delete that note; judgment lines support dragging, top / bottom white-dot thickness resizing, orange-dot rotation and red-dot deletion (infinite length, no length resizing)
 - **Green status hints**: bottom hints of every panel wrap automatically and fade out after 2 seconds, never overflowing the border; gray operation hints wrap by width too, and panel height adapts to content (compact when it fits, grows only when hints wrap or a status appears, shrinks back when it disappears)
 - **Custom background**: local image (native Windows dialog; png/jpg/bmp/webp), six fit modes (fill / fit / stretch / tile / center / span), color mask (hex input + **brightness / saturation / hue sliders** + default button, two-way sync), real frosted glass (PIL Gaussian blur + brightness/saturation boost, 0.01 intensity precision), six sliders (brightness / saturation / hue / mask opacity / blur strength / background opacity)
   - Hex accepts 6 digits (e.g. `1E90FF`) and 3-digit shorthand (e.g. `abc` → `#AABBCC`); uses physical key codes for uppercase letters and digits, symbols are ignored, so a single press works even with a Chinese IME
@@ -181,7 +181,7 @@ A **Phigros-style note placement and hit-sound demo tool**: place Tap / Drag / F
 - Shows "Default" when no pack is imported; switch back anytime
 
 ### Window
-- 1440×810 (16:9), DPI aware, auto-centered, F11 fullscreen
+- 1440×810 (16:9), DPI aware, auto-centered; F11 fullscreen (the logical canvas is scaled proportionally to the desktop resolution without changing display modes; holding F11 no longer auto-repeats, fixing the flicker)
 - Three independent floating panels: Settings / Add / Background — hover to show, click to pin; closing (×) plays a back sound
 - All buttons, dots and panel borders are anti-aliased; Chinese text uses an explicit Microsoft YaHei TTF and Latin / digits use Saira Bold, mixed at 3× supersampling for crisp rendering
 
@@ -241,7 +241,7 @@ PhigrosNote/
 │  └─ PhigrosNoteSetup.spec # PyInstaller configuration
 └─ src/
    ├─ PhigrosNote.py        # Main program
-   ├─ test_logic.py         # Logic regression tests (81 cases)
+   ├─ test_logic.py         # Logic regression tests (82 cases)
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller configuration
    └─ icon.ico              # exe icon

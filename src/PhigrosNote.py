@@ -298,12 +298,14 @@ HANDLE_RESIZE = (255, 255, 255)
 LINE_COLORS = {"黄": (254, 255, 169), "蓝": (162, 238, 255), "白": (255, 255, 255)}
 LINE_COLOR_NAMES = ("黄", "蓝", "白")
 LINE_DEFAULT_COLOR = "白"
-# 原版判定线宽约 2.96 倍屏宽（4000/1350），粗约 0.75% 屏高；窗口内默认铺满大部分宽度，便于手柄编辑
-LINE_DEFAULT_W, LINE_DEFAULT_H = WINDOW_W - 120, 6
-LINE_MIN_LEN, LINE_MAX_LEN = 80, WINDOW_W - 40
+# 原版判定线宽约 2.96 倍屏宽（4000/1350），粗约 0.75% 屏高。
+# 现在判定线默认无限长（长度远大于窗口对角线，任意旋转都穿出画面），只保留粗细可调。
+LINE_LENGTH = 100000                    # 判定线长度（像素）：视觉上无限长，绘制时裁剪到窗口
+LINE_DEFAULT_H = 6
 LINE_MIN_THICK, LINE_MAX_THICK = 2, 64
 LINE_HANDLE_R = 6                       # 判定线手柄实心半径（绘制外环 +2，热区 +4）
 LINE_HANDLE_MARGIN = 14                 # 手柄被夹在窗口内的最小边距（超长线旋转后仍可操作）
+LINE_GIZMO_OFFSET = 96                  # 删除 / 旋转手柄沿判定线方向距线中心的距离
 
 
 def enable_dpi_awareness():
@@ -1647,10 +1649,121 @@ def find_note_at(mouse: tuple[int, int], notes: list[NoteKey]) -> NoteKey | None
     return None
 
 
+# ---------- 全屏与画面缩放 ----------
+_FULLSCREEN = {"on": False, "view": (1.0, 0.0, 0.0)}   # 是否全屏 + (scale, offset_x, offset_y)
+
+
+def is_fullscreen() -> bool:
+    return bool(_FULLSCREEN["on"])
+
+
+def _desktop_size() -> tuple[int, int]:
+    """主屏物理分辨率（DPI 感知下为真实像素），用于全屏时按桌面分辨率创建窗口。"""
+    try:
+        import ctypes
+        w = ctypes.windll.user32.GetSystemMetrics(0)
+        h = ctypes.windll.user32.GetSystemMetrics(1)
+        if w > 0 and h > 0:
+            return int(w), int(h)
+    except Exception:
+        pass
+    try:
+        sizes = pygame.display.get_desktop_sizes()
+        if sizes:
+            return int(sizes[0][0]), int(sizes[0][1])
+    except Exception:
+        pass
+    info = pygame.display.Info()
+    return info.current_w, info.current_h
+
+
+def compute_view(win_w: int, win_h: int,
+                 logical_w: int = WINDOW_W,
+                 logical_h: int = WINDOW_H) -> tuple[float, float, float]:
+    """逻辑画面在窗口中的等比缩放与居中偏移：(scale, offset_x, offset_y)。"""
+    scale = min(win_w / float(logical_w), win_h / float(logical_h))
+    ox = (win_w - logical_w * scale) / 2.0
+    oy = (win_h - logical_h * scale) / 2.0
+    return scale, ox, oy
+
+
+def screen_to_logical(pos: tuple[float, float],
+                      view: tuple[float, float, float] | None = None) -> tuple[int, int]:
+    """窗口坐标 -> 1440×810 逻辑坐标（全屏等比缩放时让鼠标与画面保持对齐）。"""
+    scale, ox, oy = view if view is not None else _FULLSCREEN["view"]
+    return (int(round((pos[0] - ox) / scale)), int(round((pos[1] - oy) / scale)))
+
+
+def toggle_fullscreen(force: bool | None = None) -> bool:
+    """切换窗口 / 全屏；全屏按桌面分辨率创建、逻辑画面等比缩放，不切换显示器模式。"""
+    want = (not _FULLSCREEN["on"]) if force is None else bool(force)
+    if want == _FULLSCREEN["on"]:
+        return want
+    try:
+        if want:
+            pygame.display.set_mode(_desktop_size(), pygame.FULLSCREEN)
+        else:
+            pygame.display.set_mode((WINDOW_W, WINDOW_H))
+    except pygame.error:
+        try:
+            pygame.display.toggle_fullscreen()
+        except pygame.error:
+            return _FULLSCREEN["on"]
+    _FULLSCREEN["on"] = want
+    pygame.display.set_caption("PhigrosNote")
+    set_window_icon()
+    if not want:
+        center_window()
+    surf = pygame.display.get_surface()
+    win_w, win_h = surf.get_size() if surf is not None else (WINDOW_W, WINDOW_H)
+    view = (1.0, 0.0, 0.0) if not want else compute_view(win_w, win_h)
+    if want and win_w == WINDOW_W and win_h == WINDOW_H:
+        view = (1.0, 0.0, 0.0)
+    _FULLSCREEN["view"] = view
+    return want
+
+
+_SCALE_BUF: dict = {}
+
+
+def present(screen: pygame.Surface, scene: pygame.Surface,
+            view: tuple[float, float, float] | None = None):
+    """把 1440×810 逻辑画面呈现到实际窗口表面（全屏时等比缩放并加黑边居中）。"""
+    win_w, win_h = screen.get_size()
+    if win_w == WINDOW_W and win_h == WINDOW_H:
+        screen.blit(scene, (0, 0))
+        return
+    scale, ox, oy = view if view is not None else compute_view(win_w, win_h)
+    if ox > 0.5 or oy > 0.5:
+        screen.fill((0, 0, 0))
+    sw = max(1, int(round(WINDOW_W * scale)))
+    sh = max(1, int(round(WINDOW_H * scale)))
+    dest = _SCALE_BUF.get((sw, sh))
+    if dest is None:
+        _SCALE_BUF.clear()
+        dest = pygame.Surface((sw, sh))
+        _SCALE_BUF[(sw, sh)] = dest
+    pygame.transform.smoothscale(scene, (sw, sh), dest)
+    screen.blit(dest, (int(round(ox)), int(round(oy))))
+
+
+def handle_f11_event(state: dict, event) -> bool:
+    """F11 按下 / 松开：按住期间忽略系统按键重复，避免全屏反复切换闪动。"""
+    if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+        if not state.get("f11_down"):
+            state["f11_down"] = True
+            toggle_fullscreen()
+        return True
+    if event.type == pygame.KEYUP and event.key == pygame.K_F11:
+        state["f11_down"] = False
+        return True
+    return False
+
+
 def handle_keydown(key: int) -> bool:
     """F11 切换窗口/全屏；返回是否处理。不设置置顶，保持普通窗口共存行为。"""
     if key == pygame.K_F11:
-        pygame.display.toggle_fullscreen()
+        toggle_fullscreen()
         return True
     return False
 
@@ -1845,46 +1958,88 @@ def note_center(note: NoteKey) -> tuple[float, float]:
 
 
 # ---------- 判定线 ----------
-def _line_surface(w: int, h: int, color_name: str) -> pygame.Surface:
-    """原版判定线贴图：纯色实心矩形（平头、直角、无发光无高光），对应 Phigros 默认 line.png。"""
-    col = LINE_COLORS.get(color_name, LINE_COLORS[LINE_DEFAULT_COLOR])
-    surf = pygame.Surface((w, h), pygame.SRCALPHA)
-    surf.fill((*col, 255))
-    return surf
-
-
 class JudgeLine:
-    """可独立编辑的判定线：颜色 + rect（宽=长度，高=粗细）+ 旋转角（逆时针为正）。"""
+    """可独立编辑的判定线：颜色 + 粗细 + 旋转角（逆时针为正）；长度无限长。"""
 
     def __init__(self, rect: pygame.Rect, color: str = LINE_DEFAULT_COLOR):
         global _NOTE_UID
         _NOTE_UID += 1
         self.uid = _NOTE_UID
-        self.rect = pygame.Rect(rect)
+        src = pygame.Rect(rect)
+        cx, cy = src.center
+        self.rect = pygame.Rect(0, 0, LINE_LENGTH, max(1, src.height))
+        self.rect.center = (cx, cy)
         self.color = color if color in LINE_COLORS else LINE_DEFAULT_COLOR
         self.rotation = 0.0
-        self._base_key = None
-        self._base_surf = None
-        self._rot_key = None
-        self._rot_surf = None
 
     def draw(self, screen: pygame.Surface):
-        w, h = max(1, self.rect.width), max(1, self.rect.height)
-        key = (w, h, self.color)
-        if key != self._base_key:
-            self._base_surf = _line_surface(w, h, self.color)
-            self._base_key = key
-            self._rot_key = None
-        surf = self._base_surf
-        if self.rotation:
-            deg = int(round(self.rotation)) % 360
-            if self._rot_key != (key, deg):
-                self._rot_surf = rotate_hq(surf, deg)
-                self._rot_key = (key, deg)
-            surf = self._rot_surf
+        """无限长判定线：按旋转后的粗条多边形裁剪到窗口再绘制，任意角度都贯穿屏幕。"""
+        col = LINE_COLORS.get(self.color, LINE_COLORS[LINE_DEFAULT_COLOR])
         cx, cy = line_center(self)
-        screen.blit(surf, (int(round(cx - surf.get_width() / 2.0)),
-                           int(round(cy - surf.get_height() / 2.0))))
+        half_w = LINE_LENGTH / 2.0
+        half_h = max(1, self.rect.height) / 2.0
+        corners = []
+        for lx, ly in ((-half_w, -half_h), (half_w, -half_h),
+                       (half_w, half_h), (-half_w, half_h)):
+            dx, dy = _line_vec_to_screen(lx, ly, self.rotation)
+            corners.append((cx + dx, cy + dy))
+        sw, sh = screen.get_size()
+        poly = _clip_polygon_to_rect(corners, (0.0, 0.0, float(sw), float(sh)))
+        if len(poly) < 3:
+            return
+        pts = [(int(round(x)), int(round(y))) for x, y in poly]
+        try:
+            pygame.gfxdraw.filled_polygon(screen, pts, col)
+            pygame.gfxdraw.aapolygon(screen, pts, col)
+        except (pygame.error, ValueError):
+            pygame.draw.polygon(screen, col, pts)
+
+
+def _clip_polygon_to_rect(points, rect) -> list[tuple[float, float]]:
+    """Sutherland–Hodgman：把凸多边形裁剪到矩形 (x0, y0, x1, y1) 内。"""
+    x0, y0, x1, y1 = rect
+
+    def clip(poly, inside, intersect):
+        if not poly:
+            return []
+        out = []
+        prev = poly[-1]
+        prev_in = inside(prev)
+        for cur in poly:
+            cur_in = inside(cur)
+            if cur_in:
+                if not prev_in:
+                    out.append(intersect(prev, cur))
+                out.append(cur)
+            elif prev_in:
+                out.append(intersect(prev, cur))
+            prev, prev_in = cur, cur_in
+        return out
+
+    def ix(x):
+        def f(a, b):
+            dx = b[0] - a[0]
+            if abs(dx) < 1e-9:
+                return (x, a[1])
+            t = (x - a[0]) / dx
+            return (x, a[1] + (b[1] - a[1]) * t)
+        return f
+
+    def iy(y):
+        def f(a, b):
+            dy = b[1] - a[1]
+            if abs(dy) < 1e-9:
+                return (a[0], y)
+            t = (y - a[1]) / dy
+            return (a[0] + (b[0] - a[0]) * t, y)
+        return f
+
+    poly: list[tuple[float, float]] = list(points)
+    poly = clip(poly, lambda p: p[0] >= x0, ix(x0))
+    poly = clip(poly, lambda p: p[0] <= x1, ix(x1))
+    poly = clip(poly, lambda p: p[1] >= y0, iy(y0))
+    poly = clip(poly, lambda p: p[1] <= y1, iy(y1))
+    return poly
 
 
 def line_center(line: JudgeLine) -> tuple[float, float]:
@@ -1912,41 +2067,54 @@ def line_local_point(line: JudgeLine, mouse: tuple[int, int]) -> tuple[float, fl
 
 
 def line_hit(line: JudgeLine, mouse: tuple[int, int], pad: int = 4) -> bool:
-    """点是否落在（旋转后的）判定线上；细线上下额外放宽到 10px 便于拖动。"""
-    lx, ly = line_local_point(line, mouse)
+    """点是否落在（旋转后的）无限长判定线上；细线上下额外放宽到 10px 便于拖动。"""
+    _lx, ly = line_local_point(line, mouse)
     half_h = max(line.rect.height / 2.0 + pad, 10.0)
-    return abs(lx) <= line.rect.width / 2.0 + pad and abs(ly) <= half_h
+    return abs(ly) <= half_h
 
 
 def line_handle_centers(line: JudgeLine) -> dict[str, tuple[float, float]]:
-    """六个手柄的屏幕坐标：左/右调长短，上/下调粗细，橙点旋转，红点删除（随线一起旋转）。"""
-    w, h = line.rect.width, line.rect.height
+    """四个手柄的屏幕坐标：上/下调粗细，橙点旋转，红点删除（随线一起旋转）。
+
+    判定线无限长，左右端点不可见，因此删除 / 旋转手柄放在线中心两侧固定偏移处。
+    """
+    h = line.rect.height
     cx, cy = line_center(line)
     r = LINE_HANDLE_R
     m = r + 5
     local = {
-        "left": (-w / 2.0 - m, 0.0),
-        "right": (w / 2.0 + m, 0.0),
         "top": (0.0, -h / 2.0 - m),
         "bottom": (0.0, h / 2.0 + m),
-        "delete": (-w / 2.0 + r + 2, -h / 2.0 - r - 6),
-        "rotate": (w / 2.0 - r - 2, -h / 2.0 - r - 6),
+        "delete": (-float(LINE_GIZMO_OFFSET), -h / 2.0 - m),
+        "rotate": (float(LINE_GIZMO_OFFSET), -h / 2.0 - m),
     }
-    out = {}
+    raw = {}
     for name, (lx, ly) in local.items():
         dx, dy = _line_vec_to_screen(lx, ly, line.rotation)
-        # 超长线旋转后端点会伸出窗口：把手柄夹在窗口边缘内，保证删除 / 旋转 / 缩放始终够得着
-        hx = min(max(cx + dx, LINE_HANDLE_MARGIN), WINDOW_W - LINE_HANDLE_MARGIN)
-        hy = min(max(cy + dy, LINE_HANDLE_MARGIN), WINDOW_H - LINE_HANDLE_MARGIN)
-        out[name] = (hx, hy)
-    return out
+        raw[name] = (cx + dx, cy + dy)
+    # 线中心靠近窗口边缘时整组手柄平移回窗口内（保持相对位置），
+    # 避免逐个夹边后手柄叠在一起导致点不到。
+    xs = [p[0] for p in raw.values()]
+    ys = [p[1] for p in raw.values()]
+    margin = LINE_HANDLE_MARGIN
+    sx = 0.0
+    if min(xs) < margin:
+        sx = margin - min(xs)
+    elif max(xs) > WINDOW_W - margin:
+        sx = (WINDOW_W - margin) - max(xs)
+    sy = 0.0
+    if min(ys) < margin:
+        sy = margin - min(ys)
+    elif max(ys) > WINDOW_H - margin:
+        sy = (WINDOW_H - margin) - max(ys)
+    return {name: (x + sx, y + sy) for name, (x, y) in raw.items()}
 
 
-LINE_HANDLE_ORDER = ("delete", "rotate", "left", "right", "top", "bottom")
+LINE_HANDLE_ORDER = ("delete", "rotate", "top", "bottom")
 
 
 def line_handle_at(line: JudgeLine, mouse: tuple[int, int]) -> str | None:
-    """返回命中的手柄名；删除 / 旋转优先于四向缩放，避免细线处互相遮挡。"""
+    """返回命中的手柄名；删除 / 旋转优先于上下缩放，避免细线处互相遮挡。"""
     hit_r = LINE_HANDLE_R + 4
     centers = line_handle_centers(line)
     for name in LINE_HANDLE_ORDER:
@@ -1958,24 +2126,18 @@ def line_handle_at(line: JudgeLine, mouse: tuple[int, int]) -> str | None:
 
 def resize_line_rect(start_rect: pygame.Rect, rotation: float, handle: str,
                      start_mouse: tuple[int, int], mouse: tuple[int, int]) -> pygame.Rect:
-    """四向调整：左右改长度（粗细不变），上下改粗细（长度不变），对侧边锚定不动。
+    """上下调整判定线粗细（长度恒为无限长），对侧边锚定不动；左右方向不响应。
 
-    鼠标位移先换算到判定线局部坐标：旋转后的线也沿自身方向加长 / 垂直方向变粗。
+    鼠标位移先换算到判定线局部坐标：旋转后的线也沿垂直自身方向变粗 / 变细。
     """
-    dlx, dly = _line_vec_to_local(mouse[0] - start_mouse[0],
-                                  mouse[1] - start_mouse[1], rotation)
-    w0, h0 = start_rect.width, start_rect.height
-    w, h = w0, h0
+    if handle not in ("top", "bottom"):
+        return start_rect.copy()
+    _dlx, dly = _line_vec_to_local(mouse[0] - start_mouse[0],
+                                   mouse[1] - start_mouse[1], rotation)
+    h0 = start_rect.height
     cx, cy = float(start_rect.centerx), float(start_rect.centery)
-    if handle == "right":
-        w = max(LINE_MIN_LEN, min(LINE_MAX_LEN, int(round(w0 + dlx))))
-        sx, sy = _line_vec_to_screen((w - w0) / 2.0, 0.0, rotation)
-        cx, cy = cx + sx, cy + sy
-    elif handle == "left":
-        w = max(LINE_MIN_LEN, min(LINE_MAX_LEN, int(round(w0 - dlx))))
-        sx, sy = _line_vec_to_screen((w0 - w) / 2.0, 0.0, rotation)
-        cx, cy = cx + sx, cy + sy
-    elif handle == "bottom":
+    h = h0
+    if handle == "bottom":
         h = max(LINE_MIN_THICK, min(LINE_MAX_THICK, int(round(h0 + dly))))
         sx, sy = _line_vec_to_screen(0.0, (h - h0) / 2.0, rotation)
         cx, cy = cx + sx, cy + sy
@@ -1983,25 +2145,23 @@ def resize_line_rect(start_rect: pygame.Rect, rotation: float, handle: str,
         h = max(LINE_MIN_THICK, min(LINE_MAX_THICK, int(round(h0 - dly))))
         sx, sy = _line_vec_to_screen(0.0, (h0 - h) / 2.0, rotation)
         cx, cy = cx + sx, cy + sy
-    return pygame.Rect(int(round(cx - w / 2.0)), int(round(cy - h / 2.0)), w, h)
+    return pygame.Rect(int(round(cx - LINE_LENGTH / 2.0)),
+                       int(round(cy - h / 2.0)), LINE_LENGTH, h)
 
 
-def clamp_line_rect(rect: pygame.Rect, rotation: float) -> pygame.Rect:
-    """把（旋转后的）判定线夹在窗口内；线比窗口还长时居中，允许两端贴边。"""
-    rad = math.radians(rotation)
-    c, s = abs(math.cos(rad)), abs(math.sin(rad))
-    hw = (rect.width * c + rect.height * s) / 2.0
-    hh = (rect.width * s + rect.height * c) / 2.0
-    cx = min(max(rect.centerx, hw), WINDOW_W - hw) if hw * 2 <= WINDOW_W else WINDOW_W / 2.0
-    cy = min(max(rect.centery, hh), WINDOW_H - hh) if hh * 2 <= WINDOW_H else WINDOW_H / 2.0
+def clamp_line_rect(rect: pygame.Rect, rotation: float = 0.0) -> pygame.Rect:
+    """把判定线中心夹在窗口内：无限长线只要中心在窗口内，任意角度都会穿过窗口。"""
     out = rect.copy()
+    out.width = LINE_LENGTH
+    cx = min(max(rect.centerx, 0), WINDOW_W)
+    cy = min(max(rect.centery, 0), WINDOW_H)
     out.center = (int(round(cx)), int(round(cy)))
     return out
 
 
 def default_line_rect(index: int = 0) -> pygame.Rect:
-    """新判定线默认横贯画面底部附近（Phigros 判定线位置），多条时轻微错开。"""
-    r = pygame.Rect(0, 0, LINE_DEFAULT_W, LINE_DEFAULT_H)
+    """新判定线默认放在游玩区底部附近（Phigros 判定线位置），无限长，多条轻微错开。"""
+    r = pygame.Rect(0, 0, LINE_LENGTH, LINE_DEFAULT_H)
     r.center = (WINDOW_W // 2, PLAY_AREA.bottom - 110 + 24 * (index % 5))
     return clamp_line_rect(r, 0.0)
 
@@ -2024,11 +2184,10 @@ def rotation_from_drag(start_rotation: float, start_angle: float, cur_angle: flo
 
 
 def draw_line_handles(screen: pygame.Surface, line: JudgeLine):
-    """编辑模式手柄：白点左右上下四向缩放、橙点旋转、红点删除。"""
+    """编辑模式手柄：上下白点调粗细、橙点旋转、红点删除。"""
     centers = line_handle_centers(line)
     r = LINE_HANDLE_R + 2
-    for name, color in (("left", HANDLE_RESIZE), ("right", HANDLE_RESIZE),
-                        ("top", HANDLE_RESIZE), ("bottom", HANDLE_RESIZE),
+    for name, color in (("top", HANDLE_RESIZE), ("bottom", HANDLE_RESIZE),
                         ("rotate", HANDLE_ROTATE), ("delete", HANDLE_DELETE)):
         hx, hy = centers[name]
         aa_circle_box(screen, color, HANDLE_RING, (int(round(hx)), int(round(hy))), r, 2)
@@ -3134,9 +3293,9 @@ def handle_note_click(state: dict, notes: list[NoteKey],
 
 def handle_line_click(state: dict, lines: list[JudgeLine], mouse: tuple[int, int],
                       sounds: dict | None = None) -> bool:
-    """编辑模式下的判定线交互：删除 / 旋转 / 四向缩放 / 拖动；非编辑模式不响应。
+    """编辑模式下的判定线交互：删除 / 旋转 / 粗细缩放 / 拖动；非编辑模式不响应。
 
-    每根线的手柄都随自身旋转，命中优先级：删除 → 旋转 → 四向缩放 → 线身拖动。
+    每根线的手柄都随自身旋转，命中优先级：删除 → 旋转 → 上下缩放 → 线身拖动。
     """
     if not state.get("edit_mode"):
         return False
@@ -3152,7 +3311,7 @@ def handle_line_click(state: dict, lines: list[JudgeLine], mouse: tuple[int, int
             state["line_rotate"] = (line, math.degrees(math.atan2(
                 mouse[1] - cy, mouse[0] - cx)), line.rotation)
             return True
-        if handle in ("left", "right", "top", "bottom"):
+        if handle in ("top", "bottom"):
             state["line_resize"] = (line, handle, line.rect.copy(), line.rotation, mouse)
             return True
         if line_hit(line, mouse):
@@ -3251,7 +3410,9 @@ def main():
     pygame.display.set_caption("PhigrosNote")
     set_window_icon()
     center_window()
-    pygame.key.set_repeat(250, 60)
+    # 不开启系统按键连发：按住 F11 时连发的 KEYDOWN 会让全屏反复切换闪动；
+    # 色号输入框仅 6 位，逐次按键即可，无需连发。
+    pygame.key.set_repeat(0)
     assets = load_assets()
     fonts = make_fonts()
     sounds = load_sounds()
@@ -3273,10 +3434,13 @@ def main():
              "bg": load_bg_config()}
     rng = random.Random()
     clock = pygame.time.Clock()
+    scene = pygame.Surface((WINDOW_W, WINDOW_H))   # 固定 1440×810 逻辑画面，全屏时等比缩放呈现
+    _FULLSCREEN["on"] = False
+    _FULLSCREEN["view"] = (1.0, 0.0, 0.0)
     dev_win: DevWindow | None = None
     running = True
     while running:
-        mouse = pygame.mouse.get_pos()
+        mouse = screen_to_logical(pygame.mouse.get_pos())
         now = time.monotonic()
         # 绿色提示每次变化重新开始 2 秒计时（与面板是否可见无关）
         if state.get("status") != state.get("_last_status"):
@@ -3308,7 +3472,18 @@ def main():
                         state.get("panel_name") == "bg" or state.get("panel") == "bg"):
                     if handle_hex_key(state, event, state["bg"], sounds):
                         continue
+                if handle_f11_event(state, event):
+                    # 切换全屏时丢掉进行中的拖动状态，避免坐标体系变化后残留
+                    state["drag"] = state["resize"] = state["rotate"] = None
+                    state["line_drag"] = state["line_resize"] = state["line_rotate"] = None
+                    state["mouse_down"] = False
+                    state["bg_slider"] = None
+                    pressed = False
+                    continue
                 handle_keydown(event.key)
+            elif event.type == pygame.KEYUP:
+                handle_f11_event(state, event)
+                continue
             elif event.type == pygame.TEXTINPUT:
                 # 输入法仍把按键合成成文本提交（如切换输入法/锁定失效）时兜底：
                 # 从提交文本中筛出十六进制字符录入，避免整串输入被吞
@@ -3317,7 +3492,7 @@ def main():
                     handle_hex_text(state, getattr(event, "text", ""))
                     continue
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                mouse = event.pos   # 用事件自带坐标，避免帧首采样慢一拍导致首次点击落空
+                mouse = screen_to_logical(event.pos)   # 事件坐标（全屏时映射回逻辑画面 1440×810）
                 pressed = True
                 # 每次按下都从事件层重置判定状态，保证连点/快速点击都有反应
                 state["flick_fired"] = set()
@@ -3345,7 +3520,7 @@ def main():
                 # 事件驱动跟手：用事件自带坐标，避免帧首 get_pos() 慢一拍
                 key = state["bg_slider"]
                 cfg = state.setdefault("bg", default_bg_config())
-                val = bg_slider_value(key, event.pos[0])
+                val = bg_slider_value(key, screen_to_logical(event.pos)[0])
                 apply_mask_hsv(cfg, key, val)
                 state["bg_slider_value"] = val
                 state["hex_edit"] = None   # 拖动中同样刷新输入框色号
@@ -3368,13 +3543,14 @@ def main():
                     save_bg_config(state.setdefault("bg", default_bg_config()))
 
         # 按住判定：无论在哪按下，按住移动经过 Drag 持续触发、Flick 滑动触发（每次按下一次）
+        if state.get("f11_down") and not pygame.key.get_pressed()[pygame.K_F11]:
+            state["f11_down"] = False   # 窗口重建可能丢失 KEYUP：物理键已松开时复位
         if pressed:
             handle_hold_notes(state, notes, mouse, sounds, effects, rng, assets)
         # 必须在判定之后更新，否则位移恒为 0，Flick 永远判不出滑动
         state["last_mouse"] = mouse
 
-        screen = pygame.display.get_surface()
-        bounds = pygame.Rect(0, 0, *screen.get_size())
+        bounds = pygame.Rect(0, 0, WINDOW_W, WINDOW_H)
         if state["drag"]:
             note, (ox, oy) = state["drag"]
             note.rect.x = mouse[0] - ox
@@ -3433,7 +3609,7 @@ def main():
             pygame.mouse.set_cursor(want_cursor)
             state["cursor"] = want_cursor
 
-        draw_scene(screen, notes, assets, fonts, state, mouse, panel_visible,
+        draw_scene(scene, notes, assets, fonts, state, mouse, panel_visible,
                    effects, fx_frames, lines)
         state["fps"] = clock.get_fps()
         if state.get("dev_mode"):
@@ -3449,6 +3625,9 @@ def main():
         elif dev_win is not None:
             dev_win.destroy()
             dev_win = None
+        screen = pygame.display.get_surface()
+        if screen is not None:
+            present(screen, scene, _FULLSCREEN["view"] if _FULLSCREEN["on"] else None)
         pygame.display.flip()
         clock.tick(60)
     if dev_win is not None:

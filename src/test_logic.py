@@ -107,15 +107,26 @@ class TestAssets(unittest.TestCase):
 
     def test_10_f11_toggle_handler(self):
         calls = []
-        original = pygame.display.toggle_fullscreen
-        pygame.display.toggle_fullscreen = lambda: calls.append(1)
+        original = app.toggle_fullscreen
+        app.toggle_fullscreen = lambda force=None: calls.append(force)
         try:
             self.assertTrue(app.handle_keydown(pygame.K_F11))
             self.assertEqual(len(calls), 1)
             self.assertFalse(app.handle_keydown(pygame.K_ESCAPE))
             self.assertEqual(len(calls), 1)
+            # 按住 F11 时系统连发的重复 KEYDOWN 不应反复切换全屏（避免闪动）
+            state = {}
+            down = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F11)
+            up = pygame.event.Event(pygame.KEYUP, key=pygame.K_F11)
+            self.assertTrue(app.handle_f11_event(state, down))
+            self.assertTrue(app.handle_f11_event(state, down))
+            self.assertTrue(app.handle_f11_event(state, down))
+            self.assertEqual(len(calls), 2)
+            app.handle_f11_event(state, up)
+            app.handle_f11_event(state, down)
+            self.assertEqual(len(calls), 3)
         finally:
-            pygame.display.toggle_fullscreen = original
+            app.toggle_fullscreen = original
 
     def test_11_panel_click_add_pins_panel(self):
         state = {"kind": "Tap", "count": 2, "mode": "same", "pinned": False,
@@ -1201,11 +1212,14 @@ class TestRenderAndSlider(unittest.TestCase):
         app.handle_add_click(state, app.ADD_BTNS["add_line"].center, notes, assets,
                              random.Random(1), {}, lines)
         self.assertEqual([ln.color for ln in lines], ["蓝", "黄"])
-        # 多条默认位置上下错开，且都在窗口内
+        # 多条默认位置上下错开；默认无限长（远超窗口对角线），中心在窗口内
         self.assertNotEqual(lines[0].rect.centery, lines[1].rect.centery)
         bounds = pygame.Rect(0, 0, app.WINDOW_W, app.WINDOW_H)
+        diagonal = (app.WINDOW_W ** 2 + app.WINDOW_H ** 2) ** 0.5
         for ln in lines:
-            self.assertTrue(bounds.contains(ln.rect))
+            self.assertEqual(ln.rect.width, app.LINE_LENGTH)
+            self.assertGreater(ln.rect.width, diagonal * 20)
+            self.assertTrue(bounds.collidepoint(ln.rect.center))
         # 清空同时清掉按键与判定线
         notes.append(app.NoteKey("Tap", pygame.Rect(600, 300, 220, 44)))
         app.handle_add_click(state, app.ADD_BTNS["clear"].center, notes, assets,
@@ -1213,89 +1227,105 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertEqual((len(notes), len(lines)), (0, 0))
 
     def test_81_line_handles_follow_rotation_and_hit(self):
-        """判定线六个手柄位置正确，旋转后随线一起转；线身命中按旋转后的几何判断。"""
-        line = app.JudgeLine(pygame.Rect(200, 300, 400, 14), "黄")
+        """无限长判定线只有上下 / 旋转 / 删除四个手柄，随线旋转；线身命中按旋转后的几何判断。"""
+        line = app.JudgeLine(pygame.Rect(0, 0, 0, 14), "黄")
+        line.rect.center = (700, 400)
         c = app.line_handle_centers(line)
-        self.assertEqual(c["left"][1], 307)
-        self.assertLess(c["left"][0], 200)
-        self.assertGreater(c["right"][0], 600)
-        self.assertLess(c["top"][1], 300)
-        self.assertGreater(c["bottom"][1], 314)
-        for name in ("delete", "rotate", "right", "top", "bottom"):
-            hx, hy = c[name]
-            self.assertEqual(app.line_handle_at(line, (int(hx), int(hy))), name)
-        self.assertIsNone(app.line_handle_at(line, (700, 500)))
-        # 旋转 90°（逆时针）：右端跑到上方，右/左手柄跟着转
+        self.assertEqual(set(c), {"top", "bottom", "delete", "rotate"})
+        self.assertNotIn("left", c)
+        self.assertNotIn("right", c)
+        cx, cy = app.line_center(line)
+        self.assertAlmostEqual(c["top"][0], cx, delta=0.5)
+        self.assertLess(c["top"][1], cy)
+        self.assertGreater(c["bottom"][1], cy)
+        self.assertLess(c["delete"][0], cx)
+        self.assertGreater(c["rotate"][0], cx)
+        for name in c:
+            self.assertEqual(app.line_handle_at(line, (int(c[name][0]), int(c[name][1]))), name)
+        self.assertIsNone(app.line_handle_at(line, (700, 700)))
+        # 旋转 90°（逆时针）：线变竖直，上下手柄在左右两侧，手柄随线旋转
         line.rotation = 90
         rot = app.line_handle_centers(line)
-        cx, cy = app.line_center(line)
-        self.assertAlmostEqual(rot["right"][0], cx, delta=1.5)
-        self.assertLess(rot["right"][1], cy - 150)
-        self.assertAlmostEqual(rot["left"][0], cx, delta=1.5)
-        self.assertGreater(rot["left"][1], cy + 150)
+        self.assertAlmostEqual(rot["top"][1], cy, delta=1.5)
+        self.assertLess(rot["top"][0], cx)
+        self.assertAlmostEqual(rot["bottom"][1], cy, delta=1.5)
+        self.assertGreater(rot["bottom"][0], cx)
+        # 删除 / 旋转手柄位于线中心沿自身方向 ±96px、法线方向上方
+        self.assertLess(rot["delete"][0], cx)
+        self.assertGreater(rot["delete"][1], cy + 50)
+        self.assertLess(rot["rotate"][0], cx)
+        self.assertLess(rot["rotate"][1], cy - 50)
         self.assertEqual(app.line_handle_at(
-            line, (int(round(rot["right"][0])), int(round(rot["right"][1])))), "right")
-        # 旋转 90° 后线身变竖直：原横向外侧的点不再命中，竖线上方仍命中
-        self.assertTrue(app.line_hit(line, (int(cx), int(cy) - 100)))
+            line, (int(round(rot["top"][0])), int(round(rot["top"][1])))), "top")
+        self.assertEqual(app.line_handle_at(
+            line, (int(round(rot["rotate"][0])), int(round(rot["rotate"][1])))), "rotate")
+        # 线身无限长：竖线从屏幕顶部贯穿到底部，横向偏离才不命中
+        self.assertTrue(app.line_hit(line, (int(cx), 5)))
+        self.assertTrue(app.line_hit(line, (int(cx), app.WINDOW_H - 5)))
         self.assertFalse(app.line_hit(line, (int(cx) + 100, int(cy))))
+        # 横线贯穿整个窗口宽度
+        line.rotation = 0
+        self.assertTrue(app.line_hit(line, (2, int(cy))))
+        self.assertTrue(app.line_hit(line, (app.WINDOW_W - 2, int(cy))))
         # 编辑模式手型光标覆盖判定线
-        self.assertTrue(app.is_hand_cursor((400, 307), [], False, True, [line]))
-        self.assertFalse(app.is_hand_cursor((400, 307), [], False, False, [line]))
+        self.assertTrue(app.is_hand_cursor((400, int(cy)), [], False, True, [line]))
+        self.assertFalse(app.is_hand_cursor((400, int(cy)), [], False, False, [line]))
 
-    def test_82_line_four_way_resize_keeps_thickness_and_anchor(self):
-        """左右拉只改长度（粗细不变、对侧端不动），上下拉只改粗细（长度不变、对侧边不动）。"""
-        start = pygame.Rect(200, 300, 400, 14)
-        # 右拉：加长 60，左端不动；同时上下乱动也不影响粗细
-        r = app.resize_line_rect(start, 0.0, "right", (600, 307), (660, 400))
-        self.assertEqual((r.x, r.y, r.width, r.height), (200, 300, 460, 14))
-        # 左拉：向左 50，加长 50，右端不动
-        r = app.resize_line_rect(start, 0.0, "left", (200, 307), (150, 0))
-        self.assertEqual((r.right, r.width, r.height), (600, 450, 14))
+    def test_82_line_thickness_resize_and_no_length_handles(self):
+        """判定线只支持上下拉改粗细（对侧边锚定），长度恒为无限长；左右拉不改变任何尺寸。"""
+        start = pygame.Rect(0, 0, app.LINE_LENGTH, 14)
+        start.center = (700, 400)
         # 下拉：变粗 20，长度不变，顶边不动
-        r = app.resize_line_rect(start, 0.0, "bottom", (400, 314), (900, 334))
-        self.assertEqual((r.x, r.y, r.width, r.height), (200, 300, 400, 34))
+        r = app.resize_line_rect(start, 0.0, "bottom", (700, 414), (900, 434))
+        self.assertEqual((r.width, r.height, r.x, r.y),
+                         (app.LINE_LENGTH, 34, start.x, start.y))
         # 上拉：向上 10，变粗 10，底边不动
-        r = app.resize_line_rect(start, 0.0, "top", (400, 300), (0, 290))
-        self.assertEqual((r.y, r.height, r.width, r.bottom), (290, 24, 400, 314))
-        # 最小长度 / 最大粗细限制
-        r = app.resize_line_rect(start, 0.0, "right", (600, 307), (-500, 307))
-        self.assertEqual((r.width, r.height), (app.LINE_MIN_LEN, 14))
-        r = app.resize_line_rect(start, 0.0, "bottom", (400, 314), (400, 999))
-        self.assertEqual((r.width, r.height), (400, app.LINE_MAX_THICK))
-        # 旋转 90° 后：右端朝上，向上拖右端手柄 -> 沿自身方向加长，粗细不变
-        start_rot = pygame.Rect(0, 0, 400, 14)
+        r = app.resize_line_rect(start, 0.0, "top", (700, 400), (0, 390))
+        self.assertEqual((r.y, r.height, r.width, r.bottom),
+                         (383, 24, app.LINE_LENGTH, start.bottom))
+        # 粗细上下限
+        r = app.resize_line_rect(start, 0.0, "bottom", (700, 414), (700, 999))
+        self.assertEqual((r.width, r.height), (app.LINE_LENGTH, app.LINE_MAX_THICK))
+        r = app.resize_line_rect(start, 0.0, "top", (700, 400), (700, 999))
+        self.assertEqual((r.width, r.height), (app.LINE_LENGTH, app.LINE_MIN_THICK))
+        # 左右方向已移除：不再是手柄，传入也不改变尺寸
+        handled = app.JudgeLine(start, "白")
+        self.assertNotIn("left", app.line_handle_centers(handled))
+        self.assertNotIn("right", app.line_handle_centers(handled))
+        self.assertEqual(tuple(app.resize_line_rect(start, 0.0, "left", (0, 0), (500, 0))),
+                         tuple(start))
+        self.assertEqual(tuple(app.resize_line_rect(start, 0.0, "right", (0, 0), (500, 0))),
+                         tuple(start))
+        # 旋转 90° 后上下手柄在左右两侧：向左拖 top 手柄 -> 只变粗，长度不变，右侧锚定
+        start_rot = pygame.Rect(0, 0, app.LINE_LENGTH, 14)
         start_rot.center = (400, 400)
-        r = app.resize_line_rect(start_rot, 90.0, "right", (611, 400), (611, 340))
-        self.assertEqual((r.width, r.height), (460, 14))
-        self.assertAlmostEqual(r.centerx, 400, delta=1.5)   # 对侧（下端）固定，中心上移
-        self.assertAlmostEqual(r.centery, 370, delta=1.5)
-        # 旋转 90° 后上下手柄在左右两侧：向左拖 top 手柄 -> 只变粗，长度不变
-        r = app.resize_line_rect(start_rot, 90.0, "top", (379, 400), (359, 400))
-        self.assertEqual((r.width, r.height), (400, 34))
+        r = app.resize_line_rect(start_rot, 90.0, "top", (386, 400), (366, 400))
+        self.assertEqual((r.width, r.height), (app.LINE_LENGTH, 34))
+        self.assertAlmostEqual(r.centerx, 400 + (14 - 34) / 2.0, delta=1.5)
 
     def test_83_line_rotate_follows_mouse_and_edit_click(self):
-        """旋转手柄让线端跟随鼠标（含跨 ±180°）；编辑模式可拖动/缩放/旋转/删除，非编辑不响应。"""
-        # 从右端（0°）拖到正下方（+90°）：右端应朝下 -> 旋转角 -90°（pygame 逆时针为正）
+        """旋转手柄跟随鼠标（含跨 ±180°）；编辑模式可拖动 / 调粗细 / 旋转 / 删除，非编辑不响应。"""
         self.assertEqual(app.rotation_from_drag(0.0, 0.0, 90.0), -90.0)
         self.assertEqual(app.rotation_from_drag(0.0, 170.0, -170.0), -20.0)   # 跨 ±180° 取最短弧
         self.assertEqual(app.rotation_from_drag(30.0, 0.0, 10.0), 20.0)
-        line = app.JudgeLine(pygame.Rect(200, 300, 400, 14), "白")
+        line = app.JudgeLine(pygame.Rect(0, 0, 0, 14), "白")
+        line.rect.center = (700, 400)
         lines = [line]
         state = {"edit_mode": False, "status": ""}
-        self.assertFalse(app.handle_line_click(state, lines, (400, 307), {}))
+        self.assertFalse(app.handle_line_click(state, lines, (700, 400), {}))
         state["edit_mode"] = True
         # 点线身 -> 开始拖动
-        self.assertTrue(app.handle_line_click(state, lines, (400, 307), {}))
+        self.assertTrue(app.handle_line_click(state, lines, (700, 400), {}))
         self.assertIn("line_drag", state)
         self.assertIs(state["line_drag"][0], line)
         # 点旋转手柄 -> 进入旋转
         rot = app.line_handle_centers(line)["rotate"]
         self.assertTrue(app.handle_line_click(state, lines, (int(rot[0]), int(rot[1])), {}))
         self.assertIn("line_rotate", state)
-        # 点四向手柄 -> 进入缩放
-        right = app.line_handle_centers(line)["right"]
-        self.assertTrue(app.handle_line_click(state, lines, (int(right[0]), int(right[1])), {}))
-        self.assertEqual(state["line_resize"][1], "right")
+        # 点上下手柄 -> 进入粗细缩放
+        bottom = app.line_handle_centers(line)["bottom"]
+        self.assertTrue(app.handle_line_click(state, lines, (int(bottom[0]), int(bottom[1])), {}))
+        self.assertEqual(state["line_resize"][1], "bottom")
         # 点删除手柄 -> 删除该线
         dele = app.line_handle_centers(line)["delete"]
         self.assertTrue(app.handle_line_click(state, lines, (int(dele[0]), int(dele[1])), {}))
@@ -1303,64 +1333,107 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertIn("已删除判定线", state["status"])
 
     def test_84_line_draw_colors_and_edit_handles(self):
-        """判定线照原版：黄 #FEFFA9 / 蓝 #A2EEFF / 白 #FFFFFF 纯色实心平头矩形，无圆角无发光；编辑模式显示手柄。"""
+        """判定线照原版配色纯色实心无边饰；无限长贯穿整屏（含对角线）；编辑模式显示四个手柄。"""
         self.assertEqual(app.LINE_COLORS, {"黄": (254, 255, 169), "蓝": (162, 238, 255),
                                            "白": (255, 255, 255)})
+        # 默认无限长、细线
+        r = app.default_line_rect()
+        diagonal = (app.WINDOW_W ** 2 + app.WINDOW_H ** 2) ** 0.5
+        self.assertEqual(r.width, app.LINE_LENGTH)
+        self.assertGreater(app.LINE_LENGTH, diagonal * 20)
+        self.assertEqual(r.height, app.LINE_DEFAULT_H)
+        self.assertLessEqual(app.LINE_DEFAULT_H, 8)
         for color in ("黄", "蓝", "白"):
-            line = app.JudgeLine(pygame.Rect(300, 400, 500, 20), color)
+            col = app.LINE_COLORS[color]
+            line = app.JudgeLine(pygame.Rect(0, 0, 0, 8), color)
+            line.rect.center = (app.WINDOW_W // 2, app.WINDOW_H // 2)
             surf = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+            surf.fill((0, 0, 0))
             line.draw(surf)
-            self.assertEqual(surf.get_at((550, 410))[:3], app.LINE_COLORS[color])
-            self.assertEqual(surf.get_at((300, 400))[:3], app.LINE_COLORS[color])   # 左上角尖角，不平滑成圆角
-            self.assertEqual(surf.get_at((799, 419))[:3], app.LINE_COLORS[color])   # 右下角尖角
-            self.assertEqual(surf.get_at((298, 410))[:3], (0, 0, 0))                # 两端平头，不横向溢出
-            self.assertEqual(surf.get_at((550, 398))[:3], (0, 0, 0))                # 无发光 / 无高光
-            self.assertEqual(app.default_line_rect().size,
-                             (app.LINE_DEFAULT_W, app.LINE_DEFAULT_H))
-            self.assertGreaterEqual(app.LINE_DEFAULT_W, app.WINDOW_W - 160)         # 原版长线：横贯画面
-            self.assertLessEqual(app.LINE_DEFAULT_H, 8)                             # 原版细线：约 0.75% 屏高
+            cy = app.WINDOW_H // 2
+            # 水平无限长：左右屏幕边缘都是线色，中间实心
+            self.assertEqual(surf.get_at((1, cy))[:3], col)
+            self.assertEqual(surf.get_at((app.WINDOW_W - 2, cy))[:3], col)
+            self.assertEqual(surf.get_at((app.WINDOW_W // 2, cy))[:3], col)
+            # 无发光 / 无高光：线外 12px 仍是纯黑
+            self.assertEqual(surf.get_at((app.WINDOW_W // 2, cy - 12))[:3], (0, 0, 0))
+            self.assertEqual(surf.get_at((app.WINDOW_W // 2, cy + 12))[:3], (0, 0, 0))
+            # 90° 竖线贯穿上下边缘
+            line.rotation = 90
+            surf.fill((0, 0, 0))
+            line.draw(surf)
+            cx = app.WINDOW_W // 2
+            self.assertEqual(surf.get_at((cx, 1))[:3], col)
+            self.assertEqual(surf.get_at((cx, app.WINDOW_H - 2))[:3], col)
+            # 45° 对角线贯穿上下边缘（线中心在屏幕中心）
+            line.rotation = 45
+            surf.fill((0, 0, 0))
+            line.draw(surf)
+            dx = int(round((app.WINDOW_H // 2) * 1.0))
+            self.assertEqual(surf.get_at((cx + dx - 1, 1))[:3], col)
+            self.assertEqual(surf.get_at((cx - dx + 1, app.WINDOW_H - 2))[:3], col)
         fonts = app.make_fonts()
         assets = app.load_assets()
-        line = app.JudgeLine(pygame.Rect(300, 400, 500, 20), "蓝")
-        state = {"edit_mode": False, "status": ""}
+        line = app.JudgeLine(pygame.Rect(0, 0, 0, 10), "蓝")
+        line.rect.center = (900, 450)
+        state = {"edit_mode": False, "status": "", "bg": app.default_bg_config()}
         scr = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        scr.fill((0, 0, 0))
         app.draw_scene(scr, [], assets, fonts, state, (0, 0), False, lines=[line])
-        left = app.line_handle_centers(line)["left"]
-        self.assertEqual(scr.get_at((int(left[0]), int(left[1])))[:3], (0, 0, 0))
+        centers = app.line_handle_centers(line)
+        top = centers["top"]
+        self.assertEqual(scr.get_at((int(top[0]), int(top[1])))[:3], (0, 0, 0))
         state["edit_mode"] = True
         scr.fill((0, 0, 0))
         app.draw_scene(scr, [], assets, fonts, state, (0, 0), False, lines=[line])
-        self.assertEqual(scr.get_at((int(left[0]), int(left[1])))[:3], app.HANDLE_RESIZE)
-        dele = app.line_handle_centers(line)["delete"]
+        self.assertEqual(scr.get_at((int(top[0]), int(top[1])))[:3], app.HANDLE_RESIZE)
+        bot = centers["bottom"]
+        self.assertEqual(scr.get_at((int(bot[0]), int(bot[1])))[:3], app.HANDLE_RESIZE)
+        dele = centers["delete"]
         self.assertEqual(scr.get_at((int(dele[0]), int(dele[1])))[:3], app.HANDLE_DELETE)
-        rot = app.line_handle_centers(line)["rotate"]
+        rot = centers["rotate"]
         self.assertEqual(scr.get_at((int(rot[0]), int(rot[1])))[:3], app.HANDLE_ROTATE)
 
-    def test_85_line_clamp_keeps_rotated_line_inside_window(self):
-        """拖动 / 缩放后判定线仍被夹在窗口内（按旋转后的包围盒计算）。"""
-        line = app.JudgeLine(pygame.Rect(0, 0, 600, 14), "黄")
-        line.rect.center = (700, 10)
+    def test_85_line_clamp_keeps_center_in_window_and_spans_diagonal(self):
+        """无限长判定线：拖动 / 旋转后中心夹在窗口内；任意角度都贯穿画面很大一段。"""
+        line = app.JudgeLine(pygame.Rect(0, 0, 0, 14), "黄")
+        line.rect.center = (700, -500)
         clamped = app.clamp_line_rect(line.rect, 90.0)
-        self.assertEqual((clamped.width, clamped.height), (600, 14))
-        self.assertAlmostEqual(clamped.centery, 300, delta=1)   # 竖线半高 300，顶部贴边
-        clamped = app.clamp_line_rect(pygame.Rect(-900, 500, 400, 14), 0.0)
-        self.assertEqual(clamped.x, 0)
-        clamped = app.clamp_line_rect(pygame.Rect(2000, 500, 400, 14), 0.0)
-        self.assertEqual(clamped.right, app.WINDOW_W)
-        # 超长线竖直放置时端点伸出窗口：手柄被夹在窗口内，仍能点到删除 / 旋转 / 缩放
-        long_line = app.JudgeLine(pygame.Rect(0, 0, app.LINE_MAX_LEN, 14), "白")
-        long_line.rotation = 90
-        long_line.rect.center = (app.WINDOW_W // 2, app.WINDOW_H // 2)
+        self.assertEqual(clamped.width, app.LINE_LENGTH)
+        self.assertEqual(clamped.centery, 0)
+        neg = pygame.Rect(0, 0, app.LINE_LENGTH, 14)
+        neg.center = (-900, 500)
+        self.assertEqual(app.clamp_line_rect(neg, 0.0).centerx, 0)
+        pos = pygame.Rect(0, 0, app.LINE_LENGTH, 14)
+        pos.center = (app.WINDOW_W + 500, 500)
+        self.assertEqual(app.clamp_line_rect(pos, 0.0).centerx, app.WINDOW_W)
+        # 中心在窗口内的常见位置：任意角度都贯穿画面很大一段
+        for rotation in (0, 30, 45, 90, 135, 200, 315):
+            for center in ((120, 120), (app.WINDOW_W - 120, app.WINDOW_H - 120),
+                           (app.WINDOW_W // 2, app.WINDOW_H // 2),
+                           (app.WINDOW_W // 2, 120)):
+                ln = app.JudgeLine(pygame.Rect(0, 0, 0, 8), "白")
+                ln.rect.center = center
+                ln.rotation = rotation
+                surf = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+                surf.fill((0, 0, 0))
+                ln.draw(surf)
+                painted = 0
+                for y in range(0, app.WINDOW_H, 6):
+                    for x in range(0, app.WINDOW_W, 6):
+                        if surf.get_at((x, y))[:3] != (0, 0, 0):
+                            painted += 1
+                self.assertGreater(painted, 30, (rotation, center))
+        # 手柄（含删除 / 旋转 / 上下）始终夹在窗口内且点得到
+        corner_line = app.JudgeLine(pygame.Rect(0, 0, 0, 14), "白")
+        corner_line.rotation = 45
+        corner_line.rect.center = (5, 5)
         bounds = pygame.Rect(0, 0, app.WINDOW_W, app.WINDOW_H)
-        centers = app.line_handle_centers(long_line)
+        centers = app.line_handle_centers(corner_line)
         for name, (hx, hy) in centers.items():
             self.assertTrue(bounds.collidepoint(hx, hy), name)
-            self.assertIsNotNone(
-                app.line_handle_at(long_line, (int(round(hx)), int(round(hy)))), name)
-        self.assertEqual(app.line_handle_at(
-            long_line, tuple(int(round(v)) for v in centers["delete"])), "delete")
-        self.assertEqual(app.line_handle_at(
-            long_line, tuple(int(round(v)) for v in centers["rotate"])), "rotate")
+            self.assertEqual(app.line_handle_at(
+                corner_line, (int(round(hx)), int(round(hy)))), name)
 
     def test_86_installer_payload_and_manifest_install(self):
         """安装程序：发布清单只含必要文件；按清单安装并保留用户资源包 / 配置。"""
@@ -1423,6 +1496,37 @@ class TestRenderAndSlider(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(stage, "README.md")))
             self.assertTrue(os.path.isfile(
                 os.path.join(stage, "scripts", "fonts", "Saira-Variable.ttf")))
+
+    def test_87_fullscreen_scaling_and_present(self):
+        """全屏：逻辑画面 1440×810 等比缩放到桌面分辨率，鼠标坐标可反映射；非 16:9 加黑边。"""
+        scale, ox, oy = app.compute_view(1920, 1080)
+        self.assertAlmostEqual(scale, 4 / 3, places=4)
+        self.assertAlmostEqual(ox, 0.0, places=3)
+        self.assertAlmostEqual(oy, 0.0, places=3)
+        scale, ox, oy = app.compute_view(1600, 1200)
+        self.assertAlmostEqual(scale, 1600 / 1440, places=4)
+        self.assertAlmostEqual(oy, (1200 - 810 * scale) / 2, places=2)
+        # 窗口坐标 -> 逻辑坐标
+        self.assertEqual(app.screen_to_logical((300, 250), (2.0, 100.0, 50.0)), (100, 100))
+        self.assertEqual(app.screen_to_logical((960, 540), app.compute_view(1920, 1080)),
+                         (720, 405))
+        # 全屏呈现：画面放大到 1920×1080，填满整屏
+        scene = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        scene.fill((10, 20, 30))
+        win = pygame.Surface((1920, 1080))
+        app.present(win, scene, app.compute_view(1920, 1080))
+        self.assertEqual(win.get_at((960, 540))[:3], (10, 20, 30))
+        self.assertEqual(win.get_at((2, 2))[:3], (10, 20, 30))
+        # 4:3 窗口：上下黑边，中间为画面
+        win2 = pygame.Surface((1600, 1200))
+        win2.fill((255, 0, 0))
+        app.present(win2, scene, app.compute_view(1600, 1200))
+        self.assertEqual(win2.get_at((800, 5))[:3], (0, 0, 0))
+        self.assertEqual(win2.get_at((800, 600))[:3], (10, 20, 30))
+        # 窗口化 1440×810 直接 1:1 呈现
+        win3 = pygame.Surface((app.WINDOW_W, app.WINDOW_H))
+        app.present(win3, scene, (1.0, 0.0, 0.0))
+        self.assertEqual(win3.get_at((720, 405))[:3], (10, 20, 30))
 
 
 if __name__ == "__main__":
