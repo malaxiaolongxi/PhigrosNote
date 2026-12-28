@@ -1,4 +1,4 @@
-# PhigrosNote
+# PhigrosNote (English attached below)
 
 一个 Phigros 风格的**判定键摆盘与音效演示工具**：在画布上摆放 Tap / Drag / Flick 判定键与可自由编辑的判定线，同一水平线自动切换为「双押提示」样式，支持拖动、等比缩放、真实判定音效、击打特效、自定义资源包与自定义背景。
 
