@@ -1362,6 +1362,68 @@ class TestRenderAndSlider(unittest.TestCase):
         self.assertEqual(app.line_handle_at(
             long_line, tuple(int(round(v)) for v in centers["rotate"])), "rotate")
 
+    def test_86_installer_payload_and_manifest_install(self):
+        """安装程序：发布清单只含必要文件；按清单安装并保留用户资源包 / 配置。"""
+        import importlib.util
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spec = importlib.util.spec_from_file_location(
+            "pn_installer_setup", os.path.join(repo, "installer", "setup.py"))
+        st = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(st)
+        files = st.collect_payload(repo)
+        rels = {rel for rel, _ in files}
+        for must in ("PhigrosNote.exe", "README.md", "CHANGELOG.md",
+                     "Assets/Tap.png", "Assets/icon.png", "Assets/Audio/tap.wav",
+                     "Assets/FX/phigros_hitfx_raw.png",
+                     "scripts/fonts/Saira-Variable.ttf"):
+            self.assertIn(must, rels)
+        self.assertFalse(any(r.startswith((".git", "src", "installer"))
+                             or r.startswith("Assets/Packs/") for r in rels))
+        self.assertRegex(st.detect_version(repo), r"^v\d+\.\d+$")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "payload")
+            os.makedirs(os.path.join(src, "Assets"))
+            for rel, data in (("PhigrosNote.exe", b"EXE"), ("README.md", b"readme"),
+                              ("Assets/Tap.png", b"PNG")):
+                with open(os.path.join(src, rel), "wb") as f:
+                    f.write(data)
+            target = os.path.join(tmp, "install")
+            user_pack = os.path.join(target, "Assets", "Packs", "Mine")
+            os.makedirs(user_pack)
+            with open(os.path.join(user_pack, "keep.txt"), "w") as f:
+                f.write("keep")
+            with open(os.path.join(target, "Assets", "bg_config.json"), "w") as f:
+                f.write("{}")
+            entries = [(rel, os.path.join(src, rel)) for rel in st._list_payload_files(src)]
+            seen = []
+            exe = st.install_manifest(entries, target,
+                                      lambda i, t, rel: seen.append((i, t, rel)))
+            self.assertEqual(exe, os.path.join(target, "PhigrosNote.exe"))
+            self.assertEqual(len(seen), 3)
+            self.assertEqual((seen[-1][0], seen[-1][1]), (3, 3))
+            with open(os.path.join(target, "README.md"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "readme")
+            self.assertTrue(os.path.isdir(os.path.join(target, "Assets", "Packs")))
+            with open(os.path.join(user_pack, "keep.txt")) as f:
+                self.assertEqual(f.read(), "keep")
+            with open(os.path.join(target, "Assets", "bg_config.json")) as f:
+                self.assertEqual(f.read(), "{}")
+            bad = os.path.join(tmp, "afile")
+            open(bad, "w").close()
+            with self.assertRaises(st.InstallError):
+                st.install_manifest(entries, bad)
+            if os.name == "nt":
+                with self.assertRaises(st.InstallError):
+                    st.install_manifest(entries, "C:\\")
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = os.path.join(tmp, "stage")
+            count, total = st.stage_payload(repo, stage)
+            self.assertEqual(count, len(files))
+            self.assertGreater(total, 30 * 1024 * 1024)
+            self.assertTrue(os.path.isfile(os.path.join(stage, "README.md")))
+            self.assertTrue(os.path.isfile(
+                os.path.join(stage, "scripts", "fonts", "Saira-Variable.ttf")))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

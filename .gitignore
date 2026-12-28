@@ -42,3 +42,8 @@ Assets/bg_config.json
 
 # 运行期资源包选择（桌面版遗留，Toy Web 不使用）
 Assets/active_pack.txt
+
+# 安装程序构建缓存
+installer/build/
+installer/dist/
+installer/payload_stage/

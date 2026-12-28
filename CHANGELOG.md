@@ -183,9 +183,13 @@
 - 修复按键旋转方向与鼠标拖动相反：旋转手柄与判定线共用同一套方向换算，拖动端跟随鼠标（正角为视觉逆时针）
 - 新增 6 项回归测试（添加判定线与三色 / 手柄随旋转与命中 / 四向缩放不变粗细 / 旋转方向与编辑点击 / 三色绘制与手柄 / 旋转后夹在窗口内），共 80 项
 
-## v0.24 — 判定线改为 Phigros 原版样式
+## v0.24 — 判定线改为 Phigros 原版样式 + 图形安装程序
 - 参照开源 Phigros 播放器源码（sim-phi、phispler、PhiZone/player、Phira）核实原版判定线：默认贴图 `line.png` 是 4000×5 的纯白实心矩形，长度约 2.96 倍屏宽（4000/1350）、粗细约 0.75% 屏高（约 8px@1080p），平头直角、无圆角、无发光、无高光
 - 判定线绘制改为纯色实心矩形：去掉之前的圆角、多层柔光与顶部高光；旋转时仍走 `rotate_hq` 超采样抗锯齿
 - 三色改为原版 FC/AP 指示色：黄 `#FEFFA9`、蓝 `#A2EEFF`、白 `#FFFFFF`（原为自定的暖黄 / 天蓝 / 冷白）
 - 默认尺寸贴近原版比例：长度 `WINDOW_W-120` 横贯画面（可拖手柄在 80～`WINDOW_W-40` 间调整），默认粗细 6px（约 0.74% 屏高，范围 2～64）
 - 测试 `test_84` 改为校验原版色值、平头直角（角像素为线色、线外为黑）与默认长细比例，80 项全过
+- 新增图形安装程序 `PhigrosNote-Setup.exe`：运行后自选安装目录，一并安装 `PhigrosNote.exe`、`Assets/`（贴图 / 音效 / 特效）、`scripts/fonts/`（Saira Bold 字体）、`README.md` 与 `CHANGELOG.md`；可选创建桌面快捷方式与安装完成后启动；覆盖安装保留已有资源包与背景配置；支持 `--silent --dir <目录>` 静默安装
+- 安装程序源码在 `installer/`（`setup.py` + `build.py` + `PhigrosNoteSetup.spec`），后续版本可运行 `python installer/build.py` 重新构建；`scripts/release_github.py` 同步上传便携包与安装包
+- 便携包 `PhigrosNote.zip` 内加入 `PhigrosNote/README.md`
+- 新增安装程序清单 / 安装 / 保留用户数据回归测试，80 → 81 项全过

@@ -64,12 +64,25 @@ python -m PyInstaller --noconfirm PhigrosNote.spec
 
 生成的 exe 会读取同目录下的 `Assets/`（**外置素材，不打包进 exe**）：首次运行时从 exe 内置资源释放 `Assets/` 到 exe 所在目录，之后不再覆盖已有文件。下载解压即玩，无需安装 Python。
 
+## 安装程序
+
+```bash
+python installer/build.py
+```
+
+需先把编译好的 `PhigrosNote.exe` 放在仓库根目录，产物为 `PhigrosNote-Setup.exe`。双击运行后可选择任意目录安装，一并安装 `PhigrosNote.exe`、`Assets/`（判定键贴图 / 音效 / 特效）、`scripts/fonts/`（Saira Bold 字体）、`README.md` 与 `CHANGELOG.md`；可选创建桌面快捷方式与安装完成后启动。覆盖安装会保留已有资源包（`Assets/Packs/`）与背景配置。也支持静默安装：
+
+```bash
+PhigrosNote-Setup.exe --silent --dir "D://Games//PhigrosNote" [--no-shortcut] [--launch]
+```
+
 ## 目录结构
 
 ```
 PhigrosNote/
 ├─ PhigrosNote.exe          # 已打包程序（便携版）
-├─ PhigrosNote.zip          # 便携压缩包：PhigrosNote/PhigrosNote.exe
+├─ PhigrosNote-Setup.exe    # 图形安装程序（自选目录，一并安装主体 / 素材 / README）
+├─ PhigrosNote.zip          # 便携压缩包：PhigrosNote/PhigrosNote.exe + README.md
 ├─ CHANGELOG.md             # 各版本更新记录
 ├─ Assets/                  # 外置素材
 │  ├─ Tap.png / TapHL.png   # 普通 / 双押提示
@@ -83,9 +96,13 @@ PhigrosNote/
 │  └─ icon.png              # 窗口图标
 ├─ scripts/fonts/
 │  └─ Saira-Variable.ttf    # 拉丁字符 / 数字字体（Saira Bold）
+├─ installer/
+│  ├─ setup.py              # 安装界面与安装逻辑（支持 --silent 静默安装）
+│  ├─ build.py              # 构建脚本：暂存发布文件并打包
+│  └─ PhigrosNoteSetup.spec # PyInstaller 配置
 └─ src/
    ├─ PhigrosNote.py        # 主程序
-   ├─ test_logic.py         # 逻辑回归测试（80 项）
+   ├─ test_logic.py         # 逻辑回归测试（81 项）
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller 配置
    └─ icon.ico              # exe 图标
@@ -108,7 +125,7 @@ python -m unittest test_logic test_bug_panel_hover -q
 ## 版本与下载
 
 - 完整更新记录见 [CHANGELOG.md](CHANGELOG.md)
-- GitHub Releases（含各版本便携包）：https://github.com/malaxiaolongxi/PhigrosNote/releases
+- GitHub Releases：每个版本提供便携包 `PhigrosNote.zip`（含 `README.md`），最新版另附图形安装程序 `PhigrosNote-Setup.exe`（自选目录安装）：https://github.com/malaxiaolongxi/PhigrosNote/releases
 - 最新版直链：https://github.com/malaxiaolongxi/PhigrosNote/releases/latest
 
 ## 素材与致谢
@@ -186,12 +203,25 @@ python -m PyInstaller --noconfirm PhigrosNote.spec
 
 The generated exe reads `Assets/` from its own directory (**external assets, not packed into the exe**): on first run, the built-in resources are extracted to the exe directory as `Assets/`, and existing files are never overwritten afterwards. Download, unzip and play — no Python installation required.
 
+## Installer
+
+```bash
+python installer/build.py
+```
+
+Put the compiled `PhigrosNote.exe` in the repository root first; the output is `PhigrosNote-Setup.exe`. Double-click it to pick any install folder: it installs `PhigrosNote.exe`, `Assets/` (note textures / sounds / hit effects), `scripts/fonts/` (Saira Bold), `README.md` and `CHANGELOG.md`, with optional desktop shortcut and launch-after-install. Reinstalling keeps existing resource packs (`Assets/Packs/`) and background config. Silent install is also supported:
+
+```bash
+PhigrosNote-Setup.exe --silent --dir "D://Games//PhigrosNote" [--no-shortcut] [--launch]
+```
+
 ## Directory structure
 
 ```
 PhigrosNote/
 ├─ PhigrosNote.exe          # Built program (portable)
-├─ PhigrosNote.zip          # Portable archive: PhigrosNote/PhigrosNote.exe
+├─ PhigrosNote-Setup.exe    # Graphical installer (pick a folder; installs app / assets / README)
+├─ PhigrosNote.zip          # Portable archive: PhigrosNote/PhigrosNote.exe + README.md
 ├─ CHANGELOG.md             # Release notes for every version
 ├─ Assets/                  # External assets
 │  ├─ Tap.png / TapHL.png   # Normal / simultaneous-hit hint
@@ -205,9 +235,13 @@ PhigrosNote/
 │  └─ icon.png              # Window icon
 ├─ scripts/fonts/
 │  └─ Saira-Variable.ttf    # Latin / numeric font (Saira Bold)
+├─ installer/
+│  ├─ setup.py              # Installer UI and logic (supports --silent)
+│  ├─ build.py              # Build script: stage release files and package
+│  └─ PhigrosNoteSetup.spec # PyInstaller configuration
 └─ src/
    ├─ PhigrosNote.py        # Main program
-   ├─ test_logic.py         # Logic regression tests (80 cases)
+   ├─ test_logic.py         # Logic regression tests (81 cases)
    ├─ test_bug_panel_hover.py
    ├─ PhigrosNote.spec      # PyInstaller configuration
    └─ icon.ico              # exe icon
@@ -230,7 +264,7 @@ python -m unittest test_logic test_bug_panel_hover -q
 ## Versions & downloads
 
 - Full changelog: [CHANGELOG.md](CHANGELOG.md)
-- GitHub Releases (portable packages for every version): https://github.com/malaxiaolongxi/PhigrosNote/releases
+- GitHub Releases: every version ships the portable archive `PhigrosNote.zip` (now including `README.md`); the latest also provides the graphical installer `PhigrosNote-Setup.exe` (choose your install folder): https://github.com/malaxiaolongxi/PhigrosNote/releases
 - Latest release: https://github.com/malaxiaolongxi/PhigrosNote/releases/latest
 
 ## Assets & credits

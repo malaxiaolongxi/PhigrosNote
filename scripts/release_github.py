@@ -8,7 +8,8 @@
     1. git push 所有提交与标签
     2. 每个 tag 建一个 Release，正文取该 tag 的说明；
        GitHub 会为每个 Release 自动生成 Source code (zip)
-    3. 最新版本额外上传 PhigrosNote.zip（内含 PhigrosNote/PhigrosNote.exe，解压即玩）
+    3. 最新版本额外上传 PhigrosNote.zip（内含 PhigrosNote/PhigrosNote.exe 与 README.md）
+       和 PhigrosNote-Setup.exe（图形安装程序，自选目录安装）
 """
 from __future__ import annotations
 
@@ -22,7 +23,10 @@ import urllib.request
 API = "https://api.github.com"
 OWNER = "malaxiaolongxi"
 REPO = "PhigrosNote"
-ASSET = r"D:\PhigrosNote\PhigrosNote.zip"
+ASSETS = [
+    r"D:\PhigrosNote\PhigrosNote.zip",
+    r"D:\PhigrosNote\PhigrosNote-Setup.exe",
+]
 
 
 def api(path: str, token: str, method: str = "GET", payload: dict | None = None):
@@ -92,10 +96,15 @@ def main():
     rel = ensure_release(token, latest, "")
     existing = {a["name"] for a in api(
         f"/repos/{OWNER}/{REPO}/releases/{rel['id']}/assets", token)}
-    if os.path.basename(ASSET) in existing:
-        print("附件已存在，跳过")
-    else:
-        asset = upload_asset(rel["upload_url"].split("{")[0], token, ASSET)
+    for asset_path in ASSETS:
+        name = os.path.basename(asset_path)
+        if not os.path.isfile(asset_path):
+            print("缺少附件，跳过：", asset_path)
+            continue
+        if name in existing:
+            print("附件已存在，跳过：", name)
+            continue
+        asset = upload_asset(rel["upload_url"].split("{")[0], token, asset_path)
         print("已上传：", asset["browser_download_url"])
 
     print("\n完成，版本列表：", f"https://github.com/{OWNER}/{REPO}/releases")
